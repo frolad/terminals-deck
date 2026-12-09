@@ -1,0 +1,122 @@
+{
+  "name": "terminals-deck",
+  "displayName": "Terminals Deck",
+  "description": "Every VS Code window and its terminals in one list in the secondary sidebar, on Windows and in WSL alike: show, rename or kill a terminal, or open one, in whichever window it is.",
+  "version": "0.0.2",
+  "publisher": "terminals-deck",
+  "private": true,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/frolad/terminals-deck.git"
+  },
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [
+    "onStartupFinished",
+    "onUri"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "secondarySidebar": [
+        {
+          "id": "terminalsDeck",
+          "title": "Terminals Deck",
+          "icon": "media/terminals-deck.svg"
+        }
+      ]
+    },
+    "views": {
+      "terminalsDeck": [
+        {
+          "id": "terminalsDeck.windows",
+          "name": "Windows"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "terminalsDeck.newTerminal",
+        "title": "New Terminal",
+        "icon": "$(add)"
+      },
+      {
+        "command": "terminalsDeck.killTerminal",
+        "title": "Kill Terminal",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "terminalsDeck.renameTerminal",
+        "title": "Rename Terminal..."
+      }
+    ],
+    "menus": {
+      "view/item/context": [
+        {
+          "command": "terminalsDeck.newTerminal",
+          "when": "view == terminalsDeck.windows && viewItem == window",
+          "group": "inline"
+        },
+        {
+          "command": "terminalsDeck.newTerminal",
+          "when": "view == terminalsDeck.windows && viewItem == window"
+        },
+        {
+          "command": "terminalsDeck.killTerminal",
+          "when": "view == terminalsDeck.windows && viewItem == terminal",
+          "group": "inline"
+        },
+        {
+          "command": "terminalsDeck.renameTerminal",
+          "when": "view == terminalsDeck.windows && viewItem == terminal",
+          "group": "1_edit"
+        },
+        {
+          "command": "terminalsDeck.killTerminal",
+          "when": "view == terminalsDeck.windows && viewItem == terminal",
+          "group": "7_kill"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "terminalsDeck.newTerminal",
+          "when": "false"
+        },
+        {
+          "command": "terminalsDeck.killTerminal",
+          "when": "false"
+        },
+        {
+          "command": "terminalsDeck.renameTerminal",
+          "when": "false"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Terminals Deck",
+      "properties": {
+        "terminalsDeck.reportUrl": {
+          "type": "string",
+          "default": "",
+          "scope": "application",
+          "markdownDescription": "Where each window posts its report every 5 seconds, for another app to list and reach the windows: its link, its folders, whether it is a workspace, and its terminals' shells. Empty: nowhere. Only your user settings can set it, not a folder's."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "bun build src/extension.ts --outfile dist/extension.js --target node --format cjs --external vscode",
+    "package": "bun run build && vsce package --no-dependencies --out terminals-deck.vsix"
+  },
+  "devDependencies": {
+    "@types/node": "20",
+    "@types/vscode": "1.100.0",
+    "@vscode/vsce": "^4.1.1",
+    "typescript": "^7.0.2"
+  }
+}
