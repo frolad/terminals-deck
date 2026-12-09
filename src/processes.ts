@@ -1,0 +1,56 @@
+// A window's CPU and memory, from Linux's /proc.
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+
+export type CpuTimes = { idle: number; total: number };
+
+// The first line of /proc/stat sums every core: user nice system idle iowait irq softirq steal guest guest_nice.
+// guest and guest_nice are already counted inside user and nice, so the total stops at steal.
+export function parseCpuTimes(procStat: string): CpuTimes {
+  const [user, nice, system, idle, iowait, irq, softirq, steal] = procStat.split("\n", 1)[0]!.trim().split(/\s+/).slice(1, 9).map(Number);
+  return { idle: idle! + iowait!, total: user! + nice! + system! + idle! + iowait! + irq! + softirq! + steal! };
+}
+
+// A process's parent, the CPU time it has used, in ticks, when it started, which tells it from a later process given
+// the same id, and the memory it holds, in bytes.
+export type ProcessUse = { parent: number; ticks: number; start: string; memory: number };
+
+// /proc/<pid>/stat counts resident memory in pages, which are 4 KiB in WSL.
+const PAGE_BYTES = 4096;
+
+// Every process, from /proc/<pid>/stat. Its fields after the name, which can hold spaces, start at the state (field
+// 3): parent is field 4, user and system ticks 14 and 15, start 22, resident pages 24.
+export async function readProcesses(proc = "/proc"): Promise<Map<number, ProcessUse>> {
+  const pids = (await readdir(proc)).filter((name) => /^\d+$/.test(name));
+  const stats = await Promise.all(pids.map((pid) => readFile(join(proc, pid, "stat"), "utf8").catch(() => undefined)));
+  const processes = new Map<number, ProcessUse>();
+  stats.forEach((stat, i) => {
+    if (!stat) return;
+    const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    processes.set(Number(pids[i]), {
+      parent: Number(fields[1]),
+      ticks: Number(fields[11]) + Number(fields[12]),
+      start: fields[19]!,
+      memory: Number(fields[21]) * PAGE_BYTES,
+    });
+  });
+  return processes;
+}
+
+// What the processes under roots use, the roots included: their memory, and their CPU as a share of all cores, the
+// ticks they used since before out of allTicks, the ticks all cores counted since then. A process that started since
+// before counts all its ticks.
+export function treeUse(roots: number[], now: Map<number, ProcessUse>, before: Map<number, ProcessUse>, allTicks: number): { cpu: number; memory: number } {
+  const children = Map.groupBy(now.keys(), (pid) => now.get(pid)!.parent);
+  const tree = new Set(roots.filter((pid) => now.has(pid)));
+  for (const pid of tree) for (const child of children.get(pid) ?? []) tree.add(child);
+  let ticks = 0;
+  let memory = 0;
+  for (const pid of tree) {
+    const process = now.get(pid)!;
+    const earlier = before.get(pid);
+    ticks += process.ticks - (earlier?.start === process.start ? earlier.ticks : 0);
+    memory += process.memory;
+  }
+  return { cpu: (100 * ticks) / allTicks, memory };
+}
