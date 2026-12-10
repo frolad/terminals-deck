@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { actionLink, sharedWindows, type WindowReport } from "./windows.ts";
 
 const lab: WindowReport = {
-  link: "vscode://terminals-deck.terminals-deck/?windowId=2",
+  link: "vscode://frolad.terminals-deck/?windowId=2",
   name: "lab",
   folders: ["/home/me/code/lab"],
   terminals: [
@@ -16,9 +16,9 @@ const lab: WindowReport = {
   cpu: 2.4,
   memory: 1_288_490_188,
 };
-const work: WindowReport = { link: "vscode://terminals-deck.terminals-deck/?windowId=1", name: "work", folders: ["c:\\Users\\me\\work"], terminals: [] };
+const work: WindowReport = { link: "vscode://frolad.terminals-deck/?windowId=1", name: "work", folders: ["c:\\Users\\me\\work"], terminals: [] };
 
-const notes: WindowReport = { link: "vscode://terminals-deck.terminals-deck/?windowId=3", name: "notes", folders: ["/home/me/notes"], terminals: [] };
+const notes: WindowReport = { link: "vscode://frolad.terminals-deck/?windowId=3", name: "notes", folders: ["/home/me/notes"], terminals: [] };
 
 const folder = () => mkdtemp(join(tmpdir(), "terminals-deck-"));
 
@@ -96,7 +96,7 @@ test("a file that isn't a window's is left out of the list", async () => {
   const dir = await folder();
   const one = sharedWindows(dir, "one");
   await one.write(work);
-  await writeFile(join(dir, "windows", "half.json"), '{"link": "vscode://terminals-deck.terminals-deck/?windowId=3", "na');
+  await writeFile(join(dir, "windows", "half.json"), '{"link": "vscode://frolad.terminals-deck/?windowId=3", "na');
   await writeFile(join(dir, "windows", "other.json"), JSON.stringify({ name: "other", terminals: [{ pid: "1" }] }));
   assert.deepEqual((await one.list()).windows.map(({ id }) => id), ["one"]);
 });
@@ -111,7 +111,7 @@ test("a window moved with nothing to go before goes to the end, and a window ope
   const { dir, windows, names } = await threeWindows();
   await windows[0].moveWindow("c:\\Users\\me\\work");
   await windows[1].moveWindow("/home/me/code/lab");
-  await sharedWindows(dir, "four").write({ link: "vscode://terminals-deck.terminals-deck/?windowId=4", name: "docs", folders: ["/home/me/docs"], terminals: [] });
+  await sharedWindows(dir, "four").write({ link: "vscode://frolad.terminals-deck/?windowId=4", name: "docs", folders: ["/home/me/docs"], terminals: [] });
   assert.deepEqual(await names(), ["notes", "work", "lab", "docs"]);
 });
 
@@ -180,16 +180,16 @@ test("a state file that isn't one leaves the list in its first order, with nothi
 
 test("windows with no folder each keep their own place", async () => {
   const { dir, windows, names } = await threeWindows();
-  const empty = { link: "vscode://terminals-deck.terminals-deck/?windowId=5", name: "Empty window", folders: [], terminals: [] };
+  const empty = { link: "vscode://frolad.terminals-deck/?windowId=5", name: "Empty window", folders: [], terminals: [] };
   await sharedWindows(dir, "five").write(empty);
-  await sharedWindows(dir, "six").write({ ...empty, link: "vscode://terminals-deck.terminals-deck/?windowId=6" });
+  await sharedWindows(dir, "six").write({ ...empty, link: "vscode://frolad.terminals-deck/?windowId=6" });
   const [first] = (await windows[0].list()).windows;
   await windows[0].moveWindow(first!.key);
   assert.deepEqual(await names(), ["Empty window", "lab", "notes", "work", "Empty window"]);
 });
 
 test("a window's action link is the window's own link, with the action as its path and its parameters after the window's, whole once VS Code decodes it", () => {
-  const link = new URL(actionLink("vscode://terminals-deck.terminals-deck/?windowId=7", "renameTerminal", { pid: "4002", name: "a&b c+50%" }));
+  const link = new URL(actionLink("vscode://frolad.terminals-deck/?windowId=7", "renameTerminal", { pid: "4002", name: "a&b c+50%" }));
   // vscode.Uri.parse decodes the query once before the window reads it.
   const read = new URLSearchParams(decodeURIComponent(link.search.slice(1)));
   assert.deepEqual([link.pathname, [...read]], ["/renameTerminal", [["windowId", "7"], ["pid", "4002"], ["name", "a&b c+50%"]]]);
