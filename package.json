@@ -3,9 +3,20 @@
   "displayName": "Terminals Deck",
   "description": "Every VS Code window and its terminals in one list in the side bar, on Windows and in WSL alike: show, rename or kill a terminal, or open one, in whichever window it is.",
   "version": "0.0.2",
-  "publisher": "terminals-deck",
+  "publisher": "frolad",
   "private": true,
   "license": "MIT",
+  "icon": "media/icon.png",
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "terminal",
+    "terminals",
+    "windows",
+    "wsl",
+    "claude"
+  ],
   "repository": {
     "type": "git",
     "url": "https://github.com/frolad/terminals-deck.git"

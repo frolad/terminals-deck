@@ -105,8 +105,8 @@ is built here. From a WSL terminal:
 bun install
 bun run package
 code --install-extension terminals-deck.vsix
-rm -rf ~/.vscode-server/extensions/terminals-deck.terminals-deck-0.0.2
-ln -s "$PWD" ~/.vscode-server/extensions/terminals-deck.terminals-deck-0.0.2
+rm -rf ~/.vscode-server/extensions/frolad.terminals-deck-0.0.2
+ln -s "$PWD" ~/.vscode-server/extensions/frolad.terminals-deck-0.0.2
 ```
 
 The folder's name is the extension's id and the version VS Code installed, which it keeps in

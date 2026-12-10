@@ -44,7 +44,13 @@ export async function readProcesses(proc = "/proc"): Promise<Map<number, Process
 // ticks they used since before out of allTicks, the ticks all cores counted since then. A process that started since
 // before counts all its ticks.
 export function treeUse(roots: number[], now: Map<number, ProcessUse>, before: Map<number, ProcessUse>, allTicks: number): { cpu: number; memory: number } {
-  const children = Map.groupBy(now.keys(), (pid) => now.get(pid)!.parent);
+  // Each process's children. Not Map.groupBy: it needs Node 21, and older VS Code runs Node 20.
+  const children = new Map<number, number[]>();
+  for (const [pid, { parent }] of now) {
+    const siblings = children.get(parent);
+    if (siblings) siblings.push(pid);
+    else children.set(parent, [pid]);
+  }
   const tree = new Set(roots.filter((pid) => now.has(pid)));
   for (const pid of tree) for (const child of children.get(pid) ?? []) tree.add(child);
   let ticks = 0;
