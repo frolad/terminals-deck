@@ -1,7 +1,8 @@
 // What Claude Code's own files say about its running sessions. None of it is documented: if it changes, a terminal
 // running Claude is shown as any other terminal.
-import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync } from "node:fs";
 import { join } from "node:path";
+import { statFields } from "./processes.ts";
 
 const TAIL = 64 * 1024; // the name is written again as the conversation goes on, so the end of the file has it
 
@@ -30,6 +31,11 @@ export function readSessionTitle(path: string): string | undefined {
   }
 }
 
+// A session's transcript: <id>.jsonl, in the folder Claude Code keeps for the session's project.
+export function findTranscript(projectsDir: string, id: string): string | undefined {
+  return namesIn(projectsDir).map((project) => join(projectsDir, project, `${id}.jsonl`)).find((file) => existsSync(file));
+}
+
 function titleIn(line: string, key: string): string | undefined {
   const value = (jsonIn(line) as Record<string, unknown> | undefined)?.[key]; // the tail can start in the middle of a line
   return typeof value === "string" && value ? value : undefined;
@@ -43,12 +49,11 @@ type RunningSession = { pid: number; sessionId: string; procStart: string };
 
 export function readAgentShells(dir: string, proc = "/proc"): Map<string, number> {
   const shells = new Map<string, number>();
-  for (const name of filesIn(dir)) {
+  for (const name of namesIn(dir).filter((name) => name.endsWith(".json"))) {
     const session = jsonIn(textIn(join(dir, name)) ?? "");
     if (!isRunningSession(session)) continue;
-    // "356329 (claude) S 356249 ...": the fields after the name, which can hold spaces and brackets
     const stat = textIn(join(proc, String(session.pid), "stat"));
-    const fields = stat?.slice(stat.lastIndexOf(")") + 2).split(" ");
+    const fields = stat === undefined ? undefined : statFields(stat);
     if (fields?.[19] === session.procStart) shells.set(session.sessionId, Number(fields[1]));
   }
   return shells;
@@ -59,9 +64,9 @@ function isRunningSession(value: unknown): value is RunningSession {
   return typeof session?.pid === "number" && typeof session.sessionId === "string" && typeof session.procStart === "string";
 }
 
-function filesIn(dir: string): string[] {
+function namesIn(dir: string): string[] {
   try {
-    return readdirSync(dir).filter((name) => name.endsWith(".json"));
+    return readdirSync(dir);
   } catch {
     return [];
   }

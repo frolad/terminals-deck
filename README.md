@@ -1,6 +1,6 @@
 # Terminals Deck
 
-Every VS Code window and its terminals in one list, in VS Code's secondary sidebar: on Windows and in WSL alike, in
+Every VS Code window and its terminals in one list, in VS Code's bottom panel: on Windows and in WSL alike, in
 the same order in every window.
 
 - A window's row brings it forward. From WSL or Linux, its CPU, as a share of all cores, and its memory follow its
@@ -31,8 +31,7 @@ A window acts in another by opening the link VS Code made for that window:
 brings the window forward. The actions are `focus`, `terminal?pid=<its shell>`, `killTerminal?pid=<its shell>`,
 `renameTerminal?pid=<its shell>&name=<new name>` and `newTerminal`. VS Code decodes a link's query once before the
 extension reads it, so a value is encoded twice in the link. A new action is a new entry in `actions` in
-`src/extension.ts`. VS Code gives an extension no way to read or set the sidebar's width, so each window keeps its
-own.
+`src/extension.ts`. VS Code gives an extension no way to read the panel's size, so each window keeps its own.
 
 ## Connecting another app
 

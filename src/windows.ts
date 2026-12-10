@@ -3,7 +3,7 @@
 // lately. state.json keeps how the list was arranged: the order of the windows and of each window's terminals, and
 // the windows collapsed.
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 // pid: the terminal's shell; claude: a Claude Code session runs in it.
 export type Terminal = { pid: number; name: string; folder?: string; claude?: boolean };
@@ -36,11 +36,10 @@ export function sharedWindows(dir: string, id: string) {
   // Any program of the user's can write in the folder.
   async function readState(): Promise<State> {
     const saved = await readFile(stateFile, "utf8").then(JSON.parse, () => undefined);
-    const keys = (value: unknown): string[] => (Array.isArray(value) && value.every((key) => typeof key === "string") ? value : []);
     const terminals = Object.entries(saved?.terminals instanceof Object ? saved.terminals : {}).filter(
       (entry): entry is [string, number[]] => Array.isArray(entry[1]) && entry[1].every(Number.isInteger),
     );
-    return { windows: keys(saved?.windows), terminals: Object.fromEntries(terminals), collapsed: keys(saved?.collapsed) };
+    return { windows: isStrings(saved?.windows) ? saved.windows : [], terminals: Object.fromEntries(terminals), collapsed: isStrings(saved?.collapsed) ? saved.collapsed : [] };
   }
 
   // The windows open, in the list's order, and how the list is arranged.
@@ -48,8 +47,8 @@ export function sharedWindows(dir: string, id: string) {
     const [files, state] = await Promise.all([readdir(windowsDir).catch(() => []), readState()]);
     const windows = (await openWindows(files.filter((name) => name.endsWith(".json"))))
       .sort((a, b) => a.name.localeCompare(b.name))
-      .sort(byOrder(state.windows, ({ key }) => key))
-      .map((window) => ({ ...window, terminals: window.terminals.sort(byOrder(state.terminals[window.key] ?? [], ({ pid }) => pid)) }));
+      .sort(byOrder(state.windows, ({ key }) => key));
+    for (const window of windows) window.terminals.sort(byOrder(state.terminals[window.key] ?? [], ({ pid }) => pid));
     return { windows, state };
   }
 
@@ -62,7 +61,7 @@ export function sharedWindows(dir: string, id: string) {
           const read = await Promise.all([readFile(path, "utf8").then(JSON.parse), stat(path)]).catch(() => undefined);
           if (!read || !isReport(read[0])) return [];
           const [report, { mtimeMs }] = read;
-          const id = name.slice(0, -".json".length);
+          const id = basename(name, ".json");
           return [{ window: { ...report, id, key: report.folders.join("\n") || id }, path, writtenAt: mtimeMs }];
         }),
       )
@@ -70,9 +69,9 @@ export function sharedWindows(dir: string, id: string) {
     // The folder is on Windows, and WSL's clock can drift from Windows' after the machine sleeps, so the time this
     // window last wrote its own file, by the folder's clock, is now.
     const now = read.find(({ window }) => window.id === id)?.writtenAt ?? Date.now();
-    const [open, gone] = [read.filter(({ writtenAt }) => now - writtenAt <= STALE_MS), read.filter(({ writtenAt }) => now - writtenAt > STALE_MS)];
-    await Promise.all(gone.map(({ path }) => rm(path, { force: true })));
-    return open.map(({ window }) => window);
+    const stale = ({ writtenAt }: { writtenAt: number }) => now - writtenAt > STALE_MS;
+    await Promise.all(read.filter(stale).map(({ path }) => rm(path, { force: true })));
+    return read.filter((each) => !stale(each)).map(({ window }) => window);
   }
 
   async function list(): Promise<{ windows: SharedWindow[]; collapsed: string[] }> {
@@ -81,21 +80,19 @@ export function sharedWindows(dir: string, id: string) {
   }
 
   // Moves a window before another, or to the end. A window closed now keeps its place for when it opens again.
-  async function moveWindow(key: string, before?: string): Promise<boolean> {
+  async function moveWindow(key: string, before?: string): Promise<void> {
     const { windows, state } = await current();
     const keys = windows.map((window) => window.key);
-    if (!keys.includes(key) || (before !== undefined && !keys.includes(before))) return false;
+    if (!keys.includes(key) || (before !== undefined && !keys.includes(before))) return;
     await replace(stateFile, { ...state, windows: moved([...state.windows, ...keys.filter((each) => !state.windows.includes(each))], key, before) });
-    return true;
   }
 
   // Moves a terminal before another of its window, or to the end. A shell's id is a new one after VS Code restarts.
-  async function moveTerminal(key: string, pid: number, before?: number): Promise<boolean> {
+  async function moveTerminal(key: string, pid: number, before?: number): Promise<void> {
     const { windows, state } = await current();
     const pids = windows.find((window) => window.key === key)?.terminals.map((terminal) => terminal.pid) ?? [];
-    if (!pids.includes(pid) || (before !== undefined && !pids.includes(before))) return false;
+    if (!pids.includes(pid) || (before !== undefined && !pids.includes(before))) return;
     await replace(stateFile, { ...state, terminals: { ...state.terminals, [key]: moved(pids, pid, before) } });
-    return true;
   }
 
   async function setCollapsed(key: string, collapsed: boolean): Promise<void> {
@@ -123,13 +120,16 @@ function byOrder<T, K>(order: K[], keyOf: (item: T) => K): (a: T, b: T) => numbe
   return (a, b) => place(a) - place(b);
 }
 
+function isStrings(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((each) => typeof each === "string");
+}
+
 // A window's file as this extension writes it. Any program of the user's can write in the folder.
 function isReport(value: any): value is WindowReport {
   return (
     typeof value?.link === "string" &&
     typeof value.name === "string" &&
-    Array.isArray(value.folders) &&
-    value.folders.every((folder: unknown) => typeof folder === "string") &&
+    isStrings(value.folders) &&
     Array.isArray(value.terminals) &&
     value.terminals.every((terminal: any) => Number.isInteger(terminal?.pid) && typeof terminal.name === "string")
   );
@@ -144,15 +144,17 @@ async function replace(file: string, value: unknown): Promise<void> {
 }
 
 // The link that asks a window for an action: the window's link, which VS Code made for it, with the action as its path
-// and its parameters added to the window's own.
-export function actionLink(link: string, action: string, params: Record<string, string> = {}): string {
+// and its parameters added to the window's own. VS Code decodes a link's query once before the window reads it, which
+// would leave a "&", "+" or "%" in a value to break the query, so each value is encoded once more.
+export function actionLink(link: string, action: string, params: Record<string, string>): string {
   const url = new URL(link);
   url.pathname = `/${action}`;
-  url.search = [url.search.slice(1), new URLSearchParams(params).toString()].filter(Boolean).join("&");
+  const encoded = Object.fromEntries(Object.entries(params).map(([key, value]) => [key, encodeURIComponent(value)]));
+  url.search = [url.search.slice(1), new URLSearchParams(encoded).toString()].filter(Boolean).join("&");
   return url.href;
 }
 
 // Where WSL sees a Windows path: C:\Users is /mnt/c/Users, with the drives mounted at /mnt.
-export function inWsl(path: string, drives = "/mnt"): string {
-  return path.replace(/^([A-Za-z]):\\/, (_, drive: string) => `${drives}/${drive.toLowerCase()}/`).replaceAll("\\", "/");
+export function inWsl(path: string): string {
+  return path.replace(/^([A-Za-z]):\\/, (_, drive: string) => `/mnt/${drive.toLowerCase()}/`).replaceAll("\\", "/");
 }

@@ -3,12 +3,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { parseCpuTimes, readProcesses, treeUse, type ProcessUse } from "./processes.ts";
+import { allTicks, readProcesses, treeUse, type ProcessUse } from "./processes.ts";
 
-test("all cores' ticks are the summed cpu line's, up to steal, and idle ones are idle and iowait", () => {
+test("all cores' ticks are the summed cpu line's, up to steal", () => {
   // user nice system idle iowait irq softirq steal guest guest_nice, then a core's line, which isn't counted again.
   const stat = "cpu  100 5 50 800 50 3 2 1 40 4\ncpu0 9 9 9 9 9 0 0 0 0 0\nintr 1 2 3\n";
-  assert.deepEqual(parseCpuTimes(stat), { idle: 850, total: 1011 });
+  assert.equal(allTicks(stat), 1011);
 });
 
 const dirs: string[] = [];
@@ -31,16 +31,14 @@ function procWith(stats: Record<number, string | undefined>): string {
 const EXTENSION_HOST_STAT =
   "552332 (MainThread) S 553 542 542 34816 542 4194304 1339100 1219156 0 0 2136 3436 515 2343 20 0 12 0 2753083 19320619008 121914 18446744073709551615 7655424 52430497 140737035118976 0 0 0 0 16781312 83458 0 0 0 17 18 0 0 0 0 0 112735664 112907360 1047719936 140737035121814 140737035122070 140737035122070 140737035128746 0\n";
 
+const EXTENSION_HOST = new Map([[552332, { parent: 553, ticks: 2136 + 3436, start: "2753083", memory: 121914 * 4096 }]]);
+
 test("a process's parent, CPU time, start and memory come from its stat file: user and system ticks, resident pages of 4 KiB", async () => {
-  assert.deepEqual(await readProcesses(procWith({ 552332: EXTENSION_HOST_STAT })),
-    new Map([[552332, { parent: 553, ticks: 2136 + 3436, start: "2753083", memory: 121914 * 4096 }]]),
-  );
+  assert.deepEqual(await readProcesses(procWith({ 552332: EXTENSION_HOST_STAT })), EXTENSION_HOST);
 });
 
 test("a process that ended while /proc was read is left out", async () => {
-  assert.deepEqual(await readProcesses(procWith({ 552332: EXTENSION_HOST_STAT, 552588: undefined })),
-    new Map([[552332, { parent: 553, ticks: 2136 + 3436, start: "2753083", memory: 121914 * 4096 }]]),
-  );
+  assert.deepEqual(await readProcesses(procWith({ 552332: EXTENSION_HOST_STAT, 552588: undefined })), EXTENSION_HOST);
 });
 
 // A VS Code window's processes on this machine, with their parents: the server all windows share (553), its terminals'

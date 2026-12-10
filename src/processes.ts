@@ -2,13 +2,11 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export type CpuTimes = { idle: number; total: number };
-
-// The first line of /proc/stat sums every core: user nice system idle iowait irq softirq steal guest guest_nice.
-// guest and guest_nice are already counted inside user and nice, so the total stops at steal.
-export function parseCpuTimes(procStat: string): CpuTimes {
-  const [user, nice, system, idle, iowait, irq, softirq, steal] = procStat.split("\n", 1)[0]!.trim().split(/\s+/).slice(1, 9).map(Number);
-  return { idle: idle! + iowait!, total: user! + nice! + system! + idle! + iowait! + irq! + softirq! + steal! };
+// The ticks all cores have counted, from the first line of /proc/stat, which sums every core: user nice system idle
+// iowait irq softirq steal guest guest_nice. guest and guest_nice are already counted inside user and nice, so the
+// total stops at steal.
+export function allTicks(procStat: string): number {
+  return procStat.split("\n", 1)[0]!.trim().split(/\s+/).slice(1, 9).map(Number).reduce((sum, ticks) => sum + ticks, 0);
 }
 
 // A process's parent, the CPU time it has used, in ticks, when it started, which tells it from a later process given
@@ -18,15 +16,20 @@ export type ProcessUse = { parent: number; ticks: number; start: string; memory:
 // /proc/<pid>/stat counts resident memory in pages, which are 4 KiB in WSL.
 const PAGE_BYTES = 4096;
 
-// Every process, from /proc/<pid>/stat. Its fields after the name, which can hold spaces, start at the state (field
-// 3): parent is field 4, user and system ticks 14 and 15, start 22, resident pages 24.
+// The fields of a /proc/<pid>/stat after the process's name, which can hold spaces and brackets: they start at the
+// state (field 3), so parent (field 4) is [1] and start (field 22) is [19].
+export function statFields(stat: string): string[] {
+  return stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+}
+
+// Every process, from /proc/<pid>/stat: parent is field 4, user and system ticks 14 and 15, start 22, resident pages 24.
 export async function readProcesses(proc = "/proc"): Promise<Map<number, ProcessUse>> {
   const pids = (await readdir(proc)).filter((name) => /^\d+$/.test(name));
   const stats = await Promise.all(pids.map((pid) => readFile(join(proc, pid, "stat"), "utf8").catch(() => undefined)));
   const processes = new Map<number, ProcessUse>();
   stats.forEach((stat, i) => {
     if (!stat) return;
-    const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    const fields = statFields(stat);
     processes.set(Number(pids[i]), {
       parent: Number(fields[1]),
       ticks: Number(fields[11]) + Number(fields[12]),

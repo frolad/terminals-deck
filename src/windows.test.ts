@@ -55,17 +55,13 @@ test("a window that closed isn't listed", async () => {
 // The folder's clock, from the times its files were written, judges which windows are open: the folder is on
 // Windows, and WSL's clock can drift from Windows' after the machine sleeps.
 test("a window that hasn't rewritten its file for 20 seconds, as the folder's clock tells, isn't listed", async () => {
-  const dir = await folder();
-  const one = sharedWindows(dir, "one");
-  await one.write(work);
-  await sharedWindows(dir, "two").write(lab);
-  await sharedWindows(dir, "three").write({ ...work, name: "notes", folders: ["/home/me/notes"] });
+  const { dir, windows } = await threeWindows();
   const written = new Date("2026-12-08T09:00:00Z"); // an hour behind this machine's clock
   const at = (seconds: number) => new Date(written.getTime() - seconds * 1000);
   await utimes(join(dir, "windows", "one.json"), written, written);
   await utimes(join(dir, "windows", "two.json"), at(5), at(5));
   await utimes(join(dir, "windows", "three.json"), at(21), at(21));
-  assert.deepEqual((await one.list()).windows.map(({ id }) => id), ["two", "one"]);
+  assert.deepEqual((await windows[0].list()).windows.map(({ id }) => id), ["two", "one"]);
 });
 
 // Read in the folder itself: no list shows a file left by a window that crashed, but each would stay there for good.
@@ -92,7 +88,7 @@ test("a file that isn't a window's is left out of the list", async () => {
 
 test("a window moved before another is listed before it, in every window", async () => {
   const { windows, names } = await threeWindows();
-  assert.equal(await windows[2].moveWindow("c:\\Users\\me\\work", "/home/me/code/lab"), true);
+  await windows[2].moveWindow("c:\\Users\\me\\work", "/home/me/code/lab");
   assert.deepEqual(await names(windows[1]), ["work", "lab", "notes"]);
 });
 
@@ -121,10 +117,9 @@ test("a window dropped on itself stays where it is", async () => {
 
 test("a window that isn't open, or one that goes before a window that isn't, doesn't move", async () => {
   const { windows, names } = await threeWindows();
-  assert.deepEqual(
-    [await windows[0].moveWindow("/home/me/gone"), await windows[0].moveWindow("/home/me/notes", "/home/me/gone"), await names()],
-    [false, false, ["lab", "notes", "work"]],
-  );
+  await windows[0].moveWindow("/home/me/gone");
+  await windows[0].moveWindow("/home/me/notes", "/home/me/gone");
+  assert.deepEqual(await names(), ["lab", "notes", "work"]);
 });
 
 const debug = { pid: 430281, name: "JavaScript Debug Terminal" };
@@ -134,7 +129,7 @@ const terminalsOf = async (window: ReturnType<typeof sharedWindows>, key: string
 test("a terminal moved before another of its window is listed before it, in every window", async () => {
   const { windows } = await threeWindows();
   await windows[1].write({ ...lab, terminals: [...lab.terminals, debug] });
-  assert.equal(await windows[0].moveTerminal("/home/me/code/lab", 430281, 356249), true);
+  await windows[0].moveTerminal("/home/me/code/lab", 430281, 356249);
   assert.deepEqual(await terminalsOf(windows[2], "/home/me/code/lab"), [430281, 356249, 334900]);
 });
 
@@ -148,14 +143,9 @@ test("a terminal opened after one was moved goes at the end", async () => {
 test("a terminal the window doesn't have, or one that goes before another window's, doesn't move", async () => {
   const { windows } = await threeWindows();
   await windows[0].write({ ...work, terminals: [debug] });
-  assert.deepEqual(
-    [
-      await windows[0].moveTerminal("/home/me/code/lab", 430281),
-      await windows[0].moveTerminal("/home/me/code/lab", 334900, 430281),
-      await terminalsOf(windows[0], "/home/me/code/lab"),
-    ],
-    [false, false, [356249, 334900]],
-  );
+  await windows[0].moveTerminal("/home/me/code/lab", 430281);
+  await windows[0].moveTerminal("/home/me/code/lab", 334900, 430281);
+  assert.deepEqual(await terminalsOf(windows[0], "/home/me/code/lab"), [356249, 334900]);
 });
 
 test("a window collapsed in one window is collapsed in every window, until one expands it", async () => {
@@ -183,11 +173,11 @@ test("windows with no folder each keep their own place", async () => {
   assert.deepEqual(await names(), ["Empty window", "lab", "notes", "work", "Empty window"]);
 });
 
-test("a window's action link is the window's own link, with the action as its path and its parameters after the window's", () => {
-  assert.equal(
-    actionLink("vscode://terminals-deck.terminals-deck/?windowId=7", "renameTerminal", { pid: "4002", name: "a&b c" }),
-    "vscode://terminals-deck.terminals-deck/renameTerminal?windowId=7&pid=4002&name=a%26b+c",
-  );
+test("a window's action link is the window's own link, with the action as its path and its parameters after the window's, whole once VS Code decodes it", () => {
+  const link = new URL(actionLink("vscode://terminals-deck.terminals-deck/?windowId=7", "renameTerminal", { pid: "4002", name: "a&b c+50%" }));
+  // vscode.Uri.parse decodes the query once before the window reads it.
+  const read = new URLSearchParams(decodeURIComponent(link.search.slice(1)));
+  assert.deepEqual([link.pathname, [...read]], ["/renameTerminal", [["windowId", "7"], ["pid", "4002"], ["name", "a&b c+50%"]]]);
 });
 
 test("WSL sees a Windows folder under /mnt, by its drive's letter in lower case", () => {
