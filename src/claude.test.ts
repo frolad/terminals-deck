@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { readAgentShells, readSessionTitle } from "./claude.ts";
+import { findTranscript, readAgentShells, readSessionTitle } from "./claude.ts";
 
 const SESSION = "4e0f9a3c-1b2d-4c5e-8f60-7a8b9c0d1e2f";
 
@@ -37,6 +37,17 @@ test("a session is named as Claude Code names it: the name the user gave it, els
 
 test("a session whose transcript isn't saved yet has no name", () => {
   assert.equal(readSessionTitle(join(tempDir(), `${SESSION}.jsonl`)), undefined);
+});
+
+test("a session's transcript is found in its project's folder, and none before Claude Code saves one", () => {
+  const projects = tempDir();
+  mkdirSync(join(projects, "-home-me-notes"));
+  mkdirSync(join(projects, "-home-me-code-lab"));
+  writeFileSync(join(projects, "-home-me-code-lab", `${SESSION}.jsonl`), "");
+  assert.deepEqual(
+    [findTranscript(projects, SESSION), findTranscript(projects, "c7301232-7e4a-4c4d-900c-ee98b43e250b"), findTranscript(join(projects, "none"), SESSION)],
+    [join(projects, "-home-me-code-lab", `${SESSION}.jsonl`), undefined, undefined],
+  );
 });
 
 // Claude Code's file for each running session, named by its process id, and those processes as /proc shows them.

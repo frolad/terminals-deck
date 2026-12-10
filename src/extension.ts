@@ -1,4 +1,4 @@
-// Terminals Deck. Its view, in VS Code's secondary sidebar, lists every VS Code window with its terminals. VS Code
+// Terminals Deck. Its view, in VS Code's bottom panel, lists every VS Code window with its terminals. VS Code
 // shows an extension only its own window's terminals, so each window keeps its part of the list in a folder every
 // window reaches (src/windows.ts), and acts in another window by opening a link to it,
 // vscode://<this extension's id>/<action>?windowId=<id>: VS Code put the window's id in the link it gave that window,
@@ -6,14 +6,14 @@
 // terminalsDeck.reportUrl setting holds a URL, each window also posts there, every 5 seconds, its link, its folders,
 // whether it is a workspace, and its terminals' shells, for another app to list and reach the windows.
 import { execFile } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
-import { promisify } from "node:util";
+import { join, win32 } from "node:path";
+import { isDeepStrictEqual, promisify } from "node:util";
 import * as vscode from "vscode";
-import { readAgentShells, readSessionTitle } from "./claude.ts";
-import { parseCpuTimes, readProcesses, treeUse, type CpuTimes, type ProcessUse } from "./processes.ts";
+import { findTranscript, readAgentShells, readSessionTitle } from "./claude.ts";
+import { allTicks, readProcesses, treeUse, type ProcessUse } from "./processes.ts";
 import { actionLink, inWsl, sharedWindows, type SharedWindow, type Terminal } from "./windows.ts";
 
 // The folder the windows share, under Windows' local app data.
@@ -71,25 +71,24 @@ function activated(terminal: vscode.Terminal): Promise<boolean> {
   });
 }
 
+// This window's terminals with their shells, leaving out a terminal whose shell hasn't started yet.
+async function shellTerminals(): Promise<{ terminal: vscode.Terminal; pid: number }[]> {
+  const terminals = await Promise.all(vscode.window.terminals.map(async (terminal) => ({ terminal, pid: await terminal.processId })));
+  return terminals.filter((each): each is { terminal: vscode.Terminal; pid: number } => each.pid !== undefined);
+}
+
 // The terminal whose shell is the link's pid.
 async function terminalOf(query: URLSearchParams): Promise<vscode.Terminal | undefined> {
   const pid = Number(query.get("pid"));
-  for (const terminal of vscode.window.terminals) if ((await terminal.processId) === pid) return terminal;
+  return (await shellTerminals()).find((each) => each.pid === pid)?.terminal;
 }
 
 // A Claude session's name, as Claude Code shows it: the one the user gave it, else the one Claude made up, from its
 // transcript. A transcript, once found, stays where it is.
 const transcripts = new Map<string, string>();
 function sessionTitle(id: string): string | undefined {
-  let transcript = transcripts.get(id);
-  if (!transcript) {
-    let projects: string[] = [];
-    try {
-      projects = readdirSync(CLAUDE_PROJECTS_DIR);
-    } catch {} // no session has saved a transcript yet
-    transcript = projects.map((project) => join(CLAUDE_PROJECTS_DIR, project, `${id}.jsonl`)).find((file) => existsSync(file));
-    if (transcript) transcripts.set(id, transcript);
-  }
+  const transcript = transcripts.get(id) ?? findTranscript(CLAUDE_PROJECTS_DIR, id);
+  if (transcript) transcripts.set(id, transcript);
   return transcript && readSessionTitle(transcript);
 }
 
@@ -121,13 +120,13 @@ async function sharedFolder(context: vscode.ExtensionContext): Promise<string> {
 // host's process tree and its terminals'. Only WSL has /proc to read them from; the first sample has nothing to
 // compare with.
 function usageSampler() {
-  let last: { cpu: CpuTimes; processes: Map<number, ProcessUse> } | undefined;
+  let last: { ticks: number; processes: Map<number, ProcessUse> } | undefined;
   return async (shells: number[]): Promise<{ cpu?: number; memory?: number }> => {
     if (process.platform !== "linux") return {};
     const [stat, processes] = await Promise.all([readFile("/proc/stat", "utf8"), readProcesses()]);
-    const [before, now] = [last, { cpu: parseCpuTimes(stat), processes }];
+    const [before, now] = [last, { ticks: allTicks(stat), processes }];
     last = now;
-    return before ? treeUse([process.pid, ...shells], processes, before.processes, now.cpu.total - before.cpu.total) : {};
+    return before ? treeUse([process.pid, ...shells], processes, before.processes, now.ticks - before.ticks) : {};
   };
 }
 
@@ -141,11 +140,10 @@ const DRAGGED = "application/vnd.code.tree.terminalsdeck.windows";
 
 const GB = 2 ** 30;
 
-// The windows sharing the folder, each with its terminals under it, read again every second. A window or terminal
-// dropped on another moves before it, in every window's list.
+// The windows sharing the folder, each with its terminals under it, read again every second while the list is shown. A
+// window or terminal dropped on another moves before it, in every window's list.
 function windowTree(shared: ReturnType<typeof sharedWindows>) {
   let current: Awaited<ReturnType<typeof shared.list>> = { windows: [], collapsed: [] };
-  let listed = "";
   const changed = new vscode.EventEmitter<void>();
 
   // One step on the folder at a time. A list read while this window changed the folder may predate the change, so it
@@ -157,8 +155,8 @@ function windowTree(shared: ReturnType<typeof sharedWindows>) {
     const at = changes;
     return enqueue(async () => {
       const next = await shared.list();
-      if (at !== changes || JSON.stringify(next) === listed) return;
-      [current, listed] = [next, JSON.stringify(next)];
+      if (at !== changes || isDeepStrictEqual(next, current)) return;
+      current = next;
       changed.fire();
     });
   };
@@ -195,10 +193,11 @@ function windowTree(shared: ReturnType<typeof sharedWindows>) {
     },
     async handleDrop(target, data) {
       const item: Item | undefined = data.get(DRAGGED)?.value;
+      const onto = target?.kind === "newWindow" ? undefined : target; // the end of the list
       if (item?.kind === "window") {
-        await change(() => shared.moveWindow(item.window.key, target && target.kind !== "newWindow" ? target.window.key : undefined));
-      } else if (item?.kind === "terminal" && target && target.kind !== "newWindow" && target.window.key === item.window.key) {
-        await change(() => shared.moveTerminal(item.window.key, item.terminal.pid, target.kind === "terminal" ? target.terminal.pid : undefined));
+        await change(() => shared.moveWindow(item.window.key, onto?.window.key));
+      } else if (item?.kind === "terminal" && onto?.window.key === item.window.key) {
+        await change(() => shared.moveTerminal(item.window.key, item.terminal.pid, onto.kind === "terminal" ? onto.terminal.pid : undefined));
       }
     },
   };
@@ -224,9 +223,9 @@ function windowTree(shared: ReturnType<typeof sharedWindows>) {
       switch (item.kind) {
         case "window": {
           const { window } = item;
-          const collapsed = current.collapsed.includes(window.key);
-          show(window.key, collapsed);
-          const tree = new vscode.TreeItem(window.name, collapsed ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.Expanded);
+          const isCollapsed = collapsed(window.key);
+          show(window.key, isCollapsed);
+          const tree = new vscode.TreeItem(window.name, isCollapsed ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.Expanded);
           tree.id = idOf(window.key);
           tree.iconPath = new vscode.ThemeIcon("vscode");
           tree.contextValue = "window"; // for the + that opens a terminal in it: package.json's view/item/context menu
@@ -234,7 +233,7 @@ function windowTree(shared: ReturnType<typeof sharedWindows>) {
             tree.description = `${window.cpu < 10 ? window.cpu.toFixed(1) : Math.round(window.cpu)}% · ${(window.memory / GB).toFixed(1)} GB`;
           }
           tree.tooltip = window.folders.join("\n");
-          tree.command = { command: "terminalsDeck.act", title: "Bring the window forward", arguments: [window, "focus"] };
+          tree.command = { command: "terminalsDeck.act", title: "Bring the window forward", arguments: [item, "focus"] };
           return tree;
         }
         case "terminal": {
@@ -243,9 +242,9 @@ function windowTree(shared: ReturnType<typeof sharedWindows>) {
           tree.id = `${idOf(window.key)}/${terminal.pid}`;
           tree.iconPath = new vscode.ThemeIcon(terminal.claude ? "sparkle" : "terminal");
           tree.contextValue = "terminal"; // for its rename and kill: package.json's view/item/context menu
-          tree.description = terminal.folder?.split(/[\\/]/).pop();
+          tree.description = terminal.folder && win32.basename(terminal.folder); // either separator
           tree.tooltip = terminal.folder;
-          tree.command = { command: "terminalsDeck.act", title: "Show the terminal", arguments: [window, "terminal", { pid: String(terminal.pid) }] };
+          tree.command = { command: "terminalsDeck.act", title: "Show the terminal", arguments: [item, "terminal"] };
           return tree;
         }
         case "newWindow": {
@@ -273,15 +272,18 @@ export async function activate(context: vscode.ExtensionContext) {
     if (uri.scheme === vscode.env.uriScheme && uri.authority === context.extension.id) vscode.env.openExternal(uri);
   };
   const id = vscode.env.sessionId.replace(/[^\w-]/g, "");
-  const windows = sharedWindows(await sharedFolder(context), id);
+  const [folder, link] = await Promise.all([
+    sharedFolder(context),
+    vscode.env.asExternalUri(vscode.Uri.parse(`${vscode.env.uriScheme}://${context.extension.id}/`)).then((uri) => uri.toString(true)),
+  ]);
+  const windows = sharedWindows(folder, id);
   shared = windows;
-  // This window's actions run here; another's, in that window, by its link. vscode.Uri.parse decodes the link's query
-  // once before the window reads it, which would leave a "&", "+" or "%" in a value to break the query, so each value is
-  // encoded once more.
-  const act = (window: SharedWindow, action: string, params: Record<string, string> = {}) =>
-    window.id === id
-      ? actions[action]?.(new URLSearchParams(params))
-      : open(actionLink(window.link, action, Object.fromEntries(Object.entries(params).map(([key, value]) => [key, encodeURIComponent(value)]))));
+  // A row's action: this window's runs here; another's, in that window, by its link. A terminal's carries its shell.
+  const act = (item: Item, action: string, extra: Record<string, string> = {}) => {
+    if (item.kind === "newWindow") return;
+    const params = item.kind === "terminal" ? { pid: String(item.terminal.pid), ...extra } : extra;
+    return item.window.id === id ? actions[action]?.(new URLSearchParams(params)) : open(actionLink(item.window.link, action, params));
+  };
 
   const list = windowTree(windows);
   const tree = vscode.window.createTreeView("terminalsDeck.windows", { treeDataProvider: list.provider, dragAndDropController: list.dragAndDrop });
@@ -291,13 +293,11 @@ export async function activate(context: vscode.ExtensionContext) {
     tree.onDidExpandElement(({ element }) => list.toggled(element, false)),
     vscode.commands.registerCommand("terminalsDeck.act", act),
     vscode.commands.registerCommand("terminalsDeck.newWindow", newWindow),
-    vscode.commands.registerCommand("terminalsDeck.newTerminal", ({ window }: { window: SharedWindow }) => act(window, "newTerminal")),
-    vscode.commands.registerCommand("terminalsDeck.killTerminal", ({ window, terminal }: { window: SharedWindow; terminal: Terminal }) =>
-      act(window, "killTerminal", { pid: String(terminal.pid) }),
-    ),
-    vscode.commands.registerCommand("terminalsDeck.renameTerminal", async ({ window, terminal }: { window: SharedWindow; terminal: Terminal }) => {
-      const name = await vscode.window.showInputBox({ prompt: "The terminal's new name", value: terminal.name });
-      if (name) await act(window, "renameTerminal", { pid: String(terminal.pid), name });
+    vscode.commands.registerCommand("terminalsDeck.newTerminal", (item: Item) => act(item, "newTerminal")),
+    vscode.commands.registerCommand("terminalsDeck.killTerminal", (item: Item) => act(item, "killTerminal")),
+    vscode.commands.registerCommand("terminalsDeck.renameTerminal", async (item: Extract<Item, { kind: "terminal" }>) => {
+      const name = await vscode.window.showInputBox({ prompt: "The terminal's new name", value: item.terminal.name });
+      if (name) await act(item, "renameTerminal", { name });
     }),
   );
 
@@ -323,18 +323,20 @@ export async function activate(context: vscode.ExtensionContext) {
       focused = state.focused;
     }),
     list.onDidChange(() => highlighting && highlight()),
+    tree.onDidChangeVisibility(({ visible }) => {
+      if (!visible) return;
+      list.refresh();
+      if (highlighting) highlight();
+    }),
   );
   highlight();
 
-  const link = (await vscode.env.asExternalUri(vscode.Uri.parse(`${vscode.env.uriScheme}://${context.extension.id}/`))).toString(true);
   const sample = usageSampler();
   let use: { cpu?: number; memory?: number } = {};
   // Writes this window's part of the list, and posts the window's report to the URL the setting holds. Every 5 seconds,
   // it samples the window's CPU and memory too; on a change in between, it gives the last sample.
   const report = async (sampling = false) => {
-    const terminals = (await Promise.all(vscode.window.terminals.map(async (terminal) => ({ terminal, pid: await terminal.processId })))).flatMap(
-      ({ terminal, pid }) => (pid === undefined ? [] : [{ terminal, pid }]),
-    );
+    const terminals = await shellTerminals();
     const shells = terminals.map(({ pid }) => pid);
     if (sampling) use = await sample(shells).catch(() => ({}));
     // Claude's sessions, by the shell they run in.
@@ -355,7 +357,7 @@ export async function activate(context: vscode.ExtensionContext) {
         ...use,
       })
       .catch(() => undefined); // the folder can't be written now: the next report tries again
-    list.refresh();
+    if (tree.visible) list.refresh();
     // Only the user's own settings can hold the URL, not a folder's: package.json gives the setting the application
     // scope, so a folder opened can't have the window's report sent elsewhere.
     const url = vscode.workspace.getConfiguration("terminalsDeck").get<string>("reportUrl");
@@ -375,10 +377,15 @@ export async function activate(context: vscode.ExtensionContext) {
     }).catch(() => undefined); // the app isn't running: the next report tries again
   };
   report(true);
-  const timers = [setInterval(() => report(true), 5_000), setInterval(list.refresh, 1_000)];
-  const changed = () => report();
+  const timers = [setInterval(() => report(true), 5_000), setInterval(() => tree.visible && list.refresh(), 1_000)];
+  // Events come in bursts, as when a window restores its terminals, so a report waits a moment for the burst to end.
+  let pending: ReturnType<typeof setTimeout> | undefined;
+  const changed = () => {
+    clearTimeout(pending);
+    pending = setTimeout(report, 100);
+  };
   context.subscriptions.push(
-    { dispose: () => timers.forEach(clearInterval) },
+    { dispose: () => [...timers, pending].forEach(clearTimeout) },
     vscode.workspace.onDidChangeWorkspaceFolders(changed),
     vscode.window.onDidOpenTerminal(changed),
     vscode.window.onDidCloseTerminal(changed),

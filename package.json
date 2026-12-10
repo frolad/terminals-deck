@@ -1,7 +1,7 @@
 {
   "name": "terminals-deck",
   "displayName": "Terminals Deck",
-  "description": "Every VS Code window and its terminals in one list in the secondary sidebar, on Windows and in WSL alike: show, rename or kill a terminal, or open one, in whichever window it is.",
+  "description": "Every VS Code window and its terminals in one list in the bottom panel, on Windows and in WSL alike: show, rename or kill a terminal, or open one, in whichever window it is.",
   "version": "0.0.2",
   "publisher": "terminals-deck",
   "private": true,
@@ -23,7 +23,7 @@
   "main": "./dist/extension.js",
   "contributes": {
     "viewsContainers": {
-      "secondarySidebar": [
+      "panel": [
         {
           "id": "terminalsDeck",
           "title": "Terminals Deck",
