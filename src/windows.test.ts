@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { actionLink, inWsl, sharedWindows, type WindowReport } from "./windows.ts";
+import { actionLink, sharedWindows, type WindowReport } from "./windows.ts";
 
 const lab: WindowReport = {
   link: "vscode://terminals-deck.terminals-deck/?windowId=2",
@@ -40,6 +40,21 @@ test("a window lists itself and every other window that wrote its file, by name"
     { ...lab, id: "two", key: "/home/me/code/lab" },
     { ...work, id: "one", key: "c:\\Users\\me\\work" },
   ]);
+});
+
+test("a window that hasn't written its file yet judges the others by the folder's clock too, and removes none of them", async () => {
+  const { dir } = await threeWindows();
+  const written = new Date("2026-12-08T09:00:00Z"); // an hour behind this machine's clock
+  for (const name of ["one", "two", "three"]) await utimes(join(dir, "windows", `${name}.json`), written, written);
+  const listed = (await sharedWindows(dir, "four").list()).windows.map(({ id }) => id);
+  assert.deepEqual([listed, (await readdir(join(dir, "windows"))).sort()], [["two", "three", "one"], ["one.json", "three.json", "two.json"]]);
+});
+
+test("a write that fails leaves no temporary file in the folder", async () => {
+  const dir = await folder();
+  await mkdir(join(dir, "windows", "one.json", "in-the-way"), { recursive: true }); // the window's file can't be replaced
+  await assert.rejects(sharedWindows(dir, "one").write(work));
+  assert.deepEqual(await readdir(join(dir, "windows")), ["one.json"]);
 });
 
 test("a window that closed isn't listed", async () => {
@@ -178,8 +193,4 @@ test("a window's action link is the window's own link, with the action as its pa
   // vscode.Uri.parse decodes the query once before the window reads it.
   const read = new URLSearchParams(decodeURIComponent(link.search.slice(1)));
   assert.deepEqual([link.pathname, [...read]], ["/renameTerminal", [["windowId", "7"], ["pid", "4002"], ["name", "a&b c+50%"]]]);
-});
-
-test("WSL sees a Windows folder under /mnt, by its drive's letter in lower case", () => {
-  assert.equal(inWsl("C:\\Users\\me\\AppData\\Local"), "/mnt/c/Users/me/AppData/Local");
 });

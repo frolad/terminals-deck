@@ -67,8 +67,8 @@ export function sharedWindows(dir: string, id: string) {
       )
     ).flat();
     // The folder is on Windows, and WSL's clock can drift from Windows' after the machine sleeps, so the time this
-    // window last wrote its own file, by the folder's clock, is now.
-    const now = read.find(({ window }) => window.id === id)?.writtenAt ?? Date.now();
+    // window last wrote its own file, by the folder's clock, is now; before it has written one, the newest file's time.
+    const now = read.find(({ window }) => window.id === id)?.writtenAt ?? Math.max(...read.map(({ writtenAt }) => writtenAt));
     const stale = ({ writtenAt }: { writtenAt: number }) => now - writtenAt > STALE_MS;
     await Promise.all(read.filter(stale).map(({ path }) => rm(path, { force: true })));
     return read.filter((each) => !stale(each)).map(({ window }) => window);
@@ -139,8 +139,13 @@ function isReport(value: any): value is WindowReport {
 // replaces it in one step.
 async function replace(file: string, value: unknown): Promise<void> {
   const next = `${file}.${crypto.randomUUID()}.tmp`;
-  await writeFile(next, JSON.stringify(value));
-  await rename(next, file);
+  try {
+    await writeFile(next, JSON.stringify(value));
+    await rename(next, file);
+  } catch (error) {
+    await rm(next, { force: true });
+    throw error;
+  }
 }
 
 // The link that asks a window for an action: the window's link, which VS Code made for it, with the action as its path
@@ -152,9 +157,4 @@ export function actionLink(link: string, action: string, params: Record<string, 
   const encoded = Object.fromEntries(Object.entries(params).map(([key, value]) => [key, encodeURIComponent(value)]));
   url.search = [url.search.slice(1), new URLSearchParams(encoded).toString()].filter(Boolean).join("&");
   return url.href;
-}
-
-// Where WSL sees a Windows path: C:\Users is /mnt/c/Users, with the drives mounted at /mnt.
-export function inWsl(path: string): string {
-  return path.replace(/^([A-Za-z]):\\/, (_, drive: string) => `/mnt/${drive.toLowerCase()}/`).replaceAll("\\", "/");
 }
