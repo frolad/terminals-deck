@@ -1,7 +1,9 @@
 # Terminals Deck
 
-Every VS Code window and its terminals in one list, in VS Code's bottom panel: on Windows and in WSL alike, in
-the same order in every window.
+Every VS Code window and its terminals in one list, in VS Code's side bar, where the Explorer is: on Windows and in
+WSL alike, in the same order in every window.
+
+![Terminals Deck in the side bar, listing three windows with their terminals](screenshots/side-bar.png)
 
 - A window's row brings it forward. From WSL or Linux, its CPU, as a share of all cores, and its memory follow its
   name.
@@ -18,6 +20,34 @@ the same order in every window.
   extension no way to reorder its terminal tabs. The order, and which windows are collapsed, stay after VS Code
   restarts.
 
+## Beside the terminal
+
+The list can sit next to the terminal in the bottom panel instead: run "View: Move View" from the Command Palette,
+pick "Windows", then "Terminal", and drag the line between the two to size them.
+
+![Terminals Deck in the bottom panel, to the right of the terminal](screenshots/beside-terminal.png)
+
+## Installing
+
+Download `terminals-deck.vsix` from the [latest release](https://github.com/frolad/terminals-deck/releases/latest).
+It needs VS Code 1.100 or newer. Install it from a terminal with `code --install-extension terminals-deck.vsix`, or in
+VS Code with "Install from VSIX..." in the Extensions view's `...` menu.
+
+The extension runs where a window's folders are, so it is installed once on each side you use: a window on Windows
+runs the copy installed on Windows, and a window in WSL the copy installed in WSL. Run `code --install-extension` once
+from a Windows terminal and once from a WSL terminal, or use "Install from VSIX..." once in a window of each kind.
+
+To build the `.vsix` yourself instead, with Node.js and npm:
+
+```
+git clone https://github.com/frolad/terminals-deck.git
+cd terminals-deck
+npm install
+npm run package
+```
+
+With [Bun](https://bun.sh), `bun install` and `bun run package` do the same.
+
 ## How it works
 
 VS Code shows an extension only its own window's terminals. So each window keeps its part of the list in a folder
@@ -33,7 +63,7 @@ window's key does nothing. The key is random and new each time the window starts
 report URL get it. The actions are `focus`, `terminal?pid=<its shell>`, `killTerminal?pid=<its shell>`,
 `renameTerminal?pid=<its shell>&name=<new name>` and `newTerminal`. VS Code decodes a link's query once before the
 extension reads it, so a value is encoded twice in the link. A new action is a new entry in `actions` in
-`src/extension.ts`. VS Code gives an extension no way to read the panel's size, so each window keeps its own.
+`src/extension.ts`. VS Code gives an extension no way to read the view's size, so each window keeps its own.
 
 ## Connecting another app
 
@@ -64,7 +94,7 @@ it: a folder's own settings can't, so a folder you open can't have the reports s
 - A window connected over SSH or to a container runs the extension on that machine, so it lists only the windows
   there.
 
-## Building
+## Developing
 
 `bun test` runs the tests, against temporary folders.
 

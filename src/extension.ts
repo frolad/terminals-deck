@@ -1,4 +1,4 @@
-// Terminals Deck. Its view, in VS Code's bottom panel, lists every VS Code window with its terminals. VS Code
+// Terminals Deck. Its view, in VS Code's side bar, lists every VS Code window with its terminals. VS Code
 // shows an extension only its own window's terminals, so each window keeps its part of the list in a folder every
 // window reaches (src/windows.ts), and acts in another window by opening a link to it,
 // vscode://<this extension's id>/<action>?windowId=<id>: VS Code put the window's id in the link it gave that window,
