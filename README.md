@@ -29,13 +29,18 @@ pick "Windows", then "Terminal", and drag the line between the two to size them.
 
 ## Installing
 
-Download `terminals-deck.vsix` from the [latest release](https://github.com/frolad/terminals-deck/releases/latest).
-It needs VS Code 1.100 or newer. Install it from a terminal with `code --install-extension terminals-deck.vsix`, or in
-VS Code with "Install from VSIX..." in the Extensions view's `...` menu.
+Install it from the [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=frolad.terminals-deck):
+search the Extensions view for "Terminals Deck", or run `code --install-extension frolad.terminals-deck`. It needs VS
+Code 1.100 or newer.
 
 The extension runs where a window's folders are, so it is installed once on each side you use: a window on Windows
 runs the copy installed on Windows, and a window in WSL the copy installed in WSL. Run `code --install-extension` once
-from a Windows terminal and once from a WSL terminal, or use "Install from VSIX..." once in a window of each kind.
+from a Windows terminal and once from a WSL terminal, or install it from the Extensions view once in a window of each
+kind.
+
+Without the Marketplace, download `terminals-deck.vsix` from the
+[latest release](https://github.com/frolad/terminals-deck/releases/latest), and install it with
+`code --install-extension terminals-deck.vsix`, or with "Install from VSIX..." in the Extensions view's `...` menu.
 
 To build the `.vsix` yourself instead, with Node.js and npm:
 
