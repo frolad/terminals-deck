@@ -1,7 +1,7 @@
 {
   "name": "terminals-deck",
   "displayName": "Terminals Deck",
-  "description": "Every VS Code window and its terminals in one list in the bottom panel, on Windows and in WSL alike: show, rename or kill a terminal, or open one, in whichever window it is.",
+  "description": "Every VS Code window and its terminals in one list in the side bar, on Windows and in WSL alike: show, rename or kill a terminal, or open one, in whichever window it is.",
   "version": "0.0.2",
   "publisher": "terminals-deck",
   "private": true,
@@ -23,7 +23,7 @@
   "main": "./dist/extension.js",
   "contributes": {
     "viewsContainers": {
-      "panel": [
+      "activitybar": [
         {
           "id": "terminalsDeck",
           "title": "Terminals Deck",
@@ -110,13 +110,14 @@
     }
   },
   "scripts": {
-    "build": "bun build src/extension.ts --outfile dist/extension.js --target node --format cjs --external vscode",
-    "package": "bun run build && vsce package --no-dependencies --out terminals-deck.vsix"
+    "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/extension.js",
+    "package": "esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/extension.js && vsce package --no-dependencies --out terminals-deck.vsix"
   },
   "devDependencies": {
     "@types/node": "20",
     "@types/vscode": "1.100.0",
     "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
     "typescript": "^7.0.2"
   }
 }
