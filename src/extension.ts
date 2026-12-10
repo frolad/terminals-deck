@@ -6,6 +6,7 @@
 // terminalsDeck.reportUrl setting holds a URL, each window also posts there, every 5 seconds, its link, its folders,
 // whether it is a workspace, and its terminals' shells, for another app to list and reach the windows.
 import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -14,7 +15,7 @@ import { isDeepStrictEqual, promisify } from "node:util";
 import * as vscode from "vscode";
 import { findTranscript, readAgentShells, readSessionTitle } from "./claude.ts";
 import { allTicks, readProcesses, treeUse, type ProcessUse } from "./processes.ts";
-import { actionLink, inWsl, sharedWindows, type SharedWindow, type Terminal } from "./windows.ts";
+import { actionLink, sharedWindows, type SharedWindow, type Terminal } from "./windows.ts";
 
 // The folder the windows share, under Windows' local app data.
 const SHARED_FOLDER = "terminals-deck";
@@ -55,7 +56,7 @@ async function newWindow(): Promise<void> {
 const renamed = new vscode.EventEmitter<void>();
 
 // Shows the terminal, and waits until VS Code has made it the active one, which it does a moment later; false when it
-// closed first.
+// closed first, or VS Code hasn't made it active within 2 seconds.
 function activated(terminal: vscode.Terminal): Promise<boolean> {
   if (vscode.window.activeTerminal === terminal) return Promise.resolve(true);
   return new Promise((resolve) => {
@@ -63,7 +64,9 @@ function activated(terminal: vscode.Terminal): Promise<boolean> {
       vscode.window.onDidChangeActiveTerminal((active) => active === terminal && done(true)),
       vscode.window.onDidCloseTerminal((closed) => closed === terminal && done(false)),
     ];
+    const timer = setTimeout(() => done(false), 2_000);
     const done = (shown: boolean) => {
+      clearTimeout(timer);
       listeners.forEach((listener) => listener.dispose());
       resolve(shown);
     };
@@ -101,17 +104,25 @@ function processName(pid: number): string | undefined {
   }
 }
 
-// The folder the windows share: in Windows' local app data, which a window in WSL reaches through /mnt/c, so windows on
-// Windows and in WSL list each other. Elsewhere, this extension's own storage, which the windows of one machine share.
+// The folder the windows share: in Windows' local app data, which a window in WSL reaches through the drives WSL
+// mounts, so windows on Windows and in WSL list each other. Elsewhere, or when WSL can't reach it, this extension's own
+// storage, which the windows of one machine share.
 async function sharedFolder(context: vscode.ExtensionContext): Promise<string> {
   if (process.platform === "win32" && process.env.LOCALAPPDATA) return join(process.env.LOCALAPPDATA, SHARED_FOLDER);
   if (process.env.WSL_DISTRO_NAME) {
-    // From a WSL folder, cmd.exe warns that it can't start in it.
-    const localAppData = await promisify(execFile)("cmd.exe", ["/c", "echo %LOCALAPPDATA%"], { cwd: "/mnt/c" }).then(
-      ({ stdout }) => stdout.trim(),
-      () => "", // this WSL can't run Windows' programs
-    );
-    if (/^[A-Za-z]:\\/.test(localAppData)) return join(inWsl(localAppData), SHARED_FOLDER);
+    // What a program prints, or nothing when it fails or takes over 5 seconds: Windows' programs run through WSL's
+    // interop, which can hang, as after the machine sleeps.
+    const run = (file: string, args: string[], cwd?: string) =>
+      promisify(execFile)(file, args, { cwd, timeout: 5_000 }).then(
+        ({ stdout }) => stdout.trim(),
+        () => "",
+      );
+    // WSL mounts Windows' drives at /mnt unless its settings put them elsewhere; wslpath knows where. From a WSL folder,
+    // cmd.exe warns that it can't start in it, so it starts on C:.
+    const drive = await run("wslpath", ["-u", "C:\\"]);
+    const localAppData = drive && (await run("cmd.exe", ["/c", "echo %LOCALAPPDATA%"], drive));
+    const inWsl = /^[A-Za-z]:\\/.test(localAppData) && (await run("wslpath", ["-u", localAppData]));
+    if (inWsl) return join(inWsl, SHARED_FOLDER);
   }
   return context.globalStorageUri.fsPath;
 }
@@ -262,9 +273,23 @@ function windowTree(shared: ReturnType<typeof sharedWindows>) {
 }
 
 let shared: ReturnType<typeof sharedWindows> | undefined;
+// Set as the window closes, so that no report brings back its file once it's removed.
+let closing = false;
+// The window's reports, one after another, so that a slower, older one can't save its list over a newer one.
+let reports: Promise<unknown> = Promise.resolve();
 
 export async function activate(context: vscode.ExtensionContext) {
-  context.subscriptions.push(vscode.window.registerUriHandler({ handleUri: (uri) => actions[uri.path.slice(1)]?.(new URLSearchParams(uri.query)) }));
+  // Any web page or program can open a link to this extension, so a link acts only with the key this window puts in
+  // its own link, which only the shared folder and the report URL get.
+  const key = randomBytes(16).toString("hex");
+  context.subscriptions.push(
+    vscode.window.registerUriHandler({
+      handleUri: (uri) => {
+        const [action, query] = [uri.path.slice(1), new URLSearchParams(uri.query)];
+        if (query.get("key") === key && Object.hasOwn(actions, action)) return actions[action]!(query);
+      },
+    }),
+  );
 
   // Opens only this extension's links: any program of the user's can write a window's link in the shared folder.
   const open = (link: string) => {
@@ -274,7 +299,10 @@ export async function activate(context: vscode.ExtensionContext) {
   const id = vscode.env.sessionId.replace(/[^\w-]/g, "");
   const [folder, link] = await Promise.all([
     sharedFolder(context),
-    vscode.env.asExternalUri(vscode.Uri.parse(`${vscode.env.uriScheme}://${context.extension.id}/`)).then((uri) => uri.toString(true)),
+    vscode.env.asExternalUri(vscode.Uri.parse(`${vscode.env.uriScheme}://${context.extension.id}/`)).then((uri) => {
+      const link = uri.toString(true);
+      return `${link}${link.includes("?") ? "&" : "?"}key=${key}`;
+    }),
   ]);
   const windows = sharedWindows(folder, id);
   shared = windows;
@@ -335,13 +363,14 @@ export async function activate(context: vscode.ExtensionContext) {
   let use: { cpu?: number; memory?: number } = {};
   // Writes this window's part of the list, and posts the window's report to the URL the setting holds. Every 5 seconds,
   // it samples the window's CPU and memory too; on a change in between, it gives the last sample.
-  const report = async (sampling = false) => {
+  const reportNow = async (sampling: boolean) => {
     const terminals = await shellTerminals();
     const shells = terminals.map(({ pid }) => pid);
     if (sampling) use = await sample(shells).catch(() => ({}));
     // Claude's sessions, by the shell they run in.
     const sessions = new Map(process.platform === "linux" ? [...readAgentShells(CLAUDE_SESSIONS_DIR)].map(([id, shell]) => [shell, id] as const) : []);
     const folders = vscode.workspace.workspaceFolders ?? [];
+    if (closing) return; // the window's file is being removed
     await windows
       .write({
         link,
@@ -365,6 +394,7 @@ export async function activate(context: vscode.ExtensionContext) {
     await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(4_000), // the app may take the post and never answer
       body: JSON.stringify({
         link,
         folders: folders.map((folder) => folder.uri.toString()),
@@ -376,6 +406,7 @@ export async function activate(context: vscode.ExtensionContext) {
       }),
     }).catch(() => undefined); // the app isn't running: the next report tries again
   };
+  const report = (sampling = false) => (reports = reports.then(() => reportNow(sampling)).catch(() => undefined));
   report(true);
   const timers = [setInterval(() => report(true), 5_000), setInterval(() => tree.visible && list.refresh(), 1_000)];
   // Events come in bursts, as when a window restores its terminals, so a report waits a moment for the burst to end.
@@ -394,7 +425,9 @@ export async function activate(context: vscode.ExtensionContext) {
   );
 }
 
-// This window leaves the list as it closes or reloads.
-export function deactivate() {
-  return shared?.remove();
+// This window leaves the list as it closes or reloads, once the report it may be writing is done.
+export async function deactivate() {
+  closing = true;
+  await reports;
+  await shared?.remove();
 }

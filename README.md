@@ -22,13 +22,15 @@ the same order in every window.
 
 VS Code shows an extension only its own window's terminals. So each window keeps its part of the list in a folder
 every window reaches, and rewrites it every 5 seconds: `%LOCALAPPDATA%\terminals-deck` on Windows, which a window in
-WSL reaches through `/mnt/c`, so windows on Windows and in WSL list each other. Elsewhere, such as on a Mac, it is the
-extension's own storage, which the windows of one computer share. `src/windows.ts` reads and arranges the list, and
-the view reads it again every second.
+WSL reaches through the drives WSL mounts (`/mnt/c` by default), so windows on Windows and in WSL list each other.
+Elsewhere, such as on a Mac, it is the extension's own storage, which the windows of one computer share.
+`src/windows.ts` reads and arranges the list, and the view reads it again every second while it is shown.
 
-A window acts in another by opening the link VS Code made for that window:
-`vscode://<publisher>.terminals-deck/<action>?windowId=<id>`. VS Code routes the link to the window by its id, and
-brings the window forward. The actions are `focus`, `terminal?pid=<its shell>`, `killTerminal?pid=<its shell>`,
+A window acts in another by opening that window's link: the one VS Code made for it, with a key the window adds,
+`vscode://<publisher>.terminals-deck/<action>?windowId=<id>&key=<key>`. VS Code routes the link to the window by its
+id, and brings the window forward. Any web page or program can open a link to the extension, so a link without the
+window's key does nothing. The key is random and new each time the window starts, and only the shared folder and the
+report URL get it. The actions are `focus`, `terminal?pid=<its shell>`, `killTerminal?pid=<its shell>`,
 `renameTerminal?pid=<its shell>&name=<new name>` and `newTerminal`. VS Code decodes a link's query once before the
 extension reads it, so a value is encoded twice in the link. A new action is a new entry in `actions` in
 `src/extension.ts`. VS Code gives an extension no way to read the panel's size, so each window keeps its own.
@@ -39,7 +41,7 @@ Set `terminalsDeck.reportUrl` in your user settings, and every window posts its 
 
 ```json
 {
-  "link": "vscode://<publisher>.terminals-deck/?windowId=2",
+  "link": "vscode://<publisher>.terminals-deck/?windowId=2&key=3f9c…",
   "folders": ["file:///home/me/code/lab"],
   "workspace": false,
   "terminals": [356249, 334900],
@@ -47,7 +49,8 @@ Set `terminalsDeck.reportUrl` in your user settings, and every window posts its 
 }
 ```
 
-`link` reaches the window, and the app acts in it with the actions above. `folders` are the window's folders, as
+`link` reaches the window, and the app acts in it with the actions above, keeping the link's query as it is, since it
+holds the window's key. `folders` are the window's folders, as
 URIs. `workspace` says whether the window has a workspace file open. `terminals` are its terminals' shells, by
 process id. `extensionHost` is the process the extension runs in, from Linux only, for an app that adds its CPU and
 memory to the terminals'. The setting is empty by default, and nothing is sent then. Only your user settings can set
@@ -55,6 +58,8 @@ it: a folder's own settings can't, so a folder you open can't have the reports s
 
 ## Limits
 
+- A window in WSL that can't run Windows' programs, or whose `cmd.exe` doesn't answer within 5 seconds, lists only the
+  windows in WSL.
 - CPU, memory and Claude Code sessions are read from `/proc`, so a window on Windows or a Mac shows none of them.
 - A window connected over SSH or to a container runs the extension on that machine, so it lists only the windows
   there.
