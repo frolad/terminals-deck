@@ -2,7 +2,7 @@
   "name": "terminals-deck",
   "displayName": "Terminals Deck",
   "description": "Every VS Code window and its terminals in one list in the side bar, on Windows and in WSL alike: show, rename or kill a terminal, or open one, in whichever window it is.",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "publisher": "frolad",
   "private": true,
   "license": "MIT",
@@ -29,7 +29,8 @@
   ],
   "activationEvents": [
     "onStartupFinished",
-    "onUri"
+    "onUri",
+    "onWebviewPanel:terminalsDeck.list"
   ],
   "main": "./dist/extension.js",
   "contributes": {
@@ -51,6 +52,18 @@
       ]
     },
     "commands": [
+      {
+        "command": "terminalsDeck.openInEditor",
+        "title": "Open in Editor",
+        "category": "Terminals Deck",
+        "icon": "$(window)"
+      },
+      {
+        "command": "terminalsDeck.openInNewWindow",
+        "title": "Open in New Window",
+        "category": "Terminals Deck",
+        "icon": "$(empty-window)"
+      },
       {
         "command": "terminalsDeck.newTerminal",
         "title": "New Terminal",
@@ -93,6 +106,34 @@
           "group": "7_kill"
         }
       ],
+      "view/title": [
+        {
+          "command": "terminalsDeck.openInEditor",
+          "when": "view == terminalsDeck.windows",
+          "group": "navigation"
+        },
+        {
+          "command": "terminalsDeck.openInNewWindow",
+          "when": "view == terminalsDeck.windows",
+          "group": "navigation"
+        }
+      ],
+      "webview/context": [
+        {
+          "command": "terminalsDeck.newTerminal",
+          "when": "webviewId == 'terminalsDeck.list' && webviewSection == 'window'"
+        },
+        {
+          "command": "terminalsDeck.renameTerminal",
+          "when": "webviewId == 'terminalsDeck.list' && webviewSection == 'terminal'",
+          "group": "1_edit"
+        },
+        {
+          "command": "terminalsDeck.killTerminal",
+          "when": "webviewId == 'terminalsDeck.list' && webviewSection == 'terminal'",
+          "group": "7_kill"
+        }
+      ],
       "commandPalette": [
         {
           "command": "terminalsDeck.newTerminal",
@@ -121,14 +162,17 @@
     }
   },
   "scripts": {
-    "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/extension.js",
-    "package": "esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/extension.js && vsce package --no-dependencies --out terminals-deck.vsix"
+    "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/extension.js && esbuild src/webview.ts node_modules/@vscode/codicons/dist/codicon.css --bundle --minify --outdir=dist --entry-names=[name] --asset-names=[name] --loader:.ttf=file",
+    "package": "esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/extension.js && esbuild src/webview.ts node_modules/@vscode/codicons/dist/codicon.css --bundle --minify --outdir=dist --entry-names=[name] --asset-names=[name] --loader:.ttf=file && vsce package --no-dependencies --out terminals-deck.vsix"
   },
   "devDependencies": {
     "@types/node": "20",
     "@types/vscode": "1.100.0",
+    "@vscode-elements/elements": "^2.5.1",
+    "@vscode/codicons": "0.0.46-60",
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
+    "lit": "^3.3.3",
     "typescript": "^7.0.2"
   }
 }

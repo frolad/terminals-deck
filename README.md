@@ -27,6 +27,15 @@ pick "Windows", then "Terminal", and drag the line between the two to size them.
 
 ![Terminals Deck in the bottom panel, to the right of the terminal](screenshots/beside-terminal.png)
 
+## In an editor tab, or a window of its own
+
+"Terminals Deck: Open in Editor", in the Command Palette or as the window icon at the top of the list, opens the list
+in an editor tab, where it works as it does in the side bar. VS Code moves only editors between windows, not views, so
+the tab is how the list gets a window of its own: right-click the tab and pick "Move into New Window", or use
+"Terminals Deck: Open in New Window", the icon next to it, which opens the tab in a new window, or shows it where it
+already is. That window belongs to the VS Code window it came from, and closes with it. VS Code reopens the tab after a
+reload or a restart, as it does other editors.
+
 ## Installing
 
 Install it from the [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=frolad.terminals-deck):
@@ -59,7 +68,9 @@ VS Code shows an extension only its own window's terminals. So each window keeps
 every window reaches, and rewrites it every 5 seconds: `%LOCALAPPDATA%\terminals-deck` on Windows, which a window in
 WSL reaches through the drives WSL mounts (`/mnt/c` by default), so windows on Windows and in WSL list each other.
 Elsewhere, such as on a Mac, it is the extension's own storage, which the windows of one computer share.
-`src/windows.ts` reads and arranges the list, and the view reads it again every second while it is shown.
+`src/windows.ts` reads and arranges the list, and `src/list.ts` reads it again every second while the side bar view
+or the editor tab shows it. The tab is a webview: its page, `src/webview.ts`, draws the list with
+[VS Code Elements](https://vscode-elements.github.io)' tree.
 
 A window acts in another by opening that window's link: the one VS Code made for it, with a key the window adds,
 `vscode://<publisher>.terminals-deck/<action>?windowId=<id>&key=<key>`. VS Code routes the link to the window by its
@@ -110,8 +121,8 @@ is built here. From a WSL terminal:
 bun install
 bun run package
 code --install-extension terminals-deck.vsix
-rm -rf ~/.vscode-server/extensions/frolad.terminals-deck-0.0.2
-ln -s "$PWD" ~/.vscode-server/extensions/frolad.terminals-deck-0.0.2
+rm -rf ~/.vscode-server/extensions/frolad.terminals-deck-0.0.3
+ln -s "$PWD" ~/.vscode-server/extensions/frolad.terminals-deck-0.0.3
 ```
 
 The folder's name is the extension's id and the version VS Code installed, which it keeps in
