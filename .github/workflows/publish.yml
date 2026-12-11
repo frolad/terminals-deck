@@ -1,0 +1,29 @@
+# Publishes the extension to the Visual Studio Marketplace when a GitHub release is published, built from the release's
+# tag. Trusted publishing: the Marketplace takes this workflow's GitHub token in place of a stored one, once the
+# publisher has a trusted publishing policy for this repository and this workflow. A run that failed for want of one
+# can be run again after the policy is added. The actions are pinned to commits, as the job can publish.
+name: Publish
+
+on:
+  release:
+    types: [published]
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22 # vsce needs 22 or newer
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - run: bun install --frozen-lockfile
+      # The Marketplace takes the version from package.json, so it has to be the release's.
+      - run: test "v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
+      - run: bunx tsc --noEmit -p .
+      - run: bun test
+      - run: bun run package
+      - run: node_modules/.bin/vsce publish --oidc --packagePath terminals-deck.vsix
