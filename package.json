@@ -1,8 +1,8 @@
 {
   "name": "terminals-deck",
   "displayName": "Terminals Deck",
-  "description": "Every VS Code window and its terminals in one list in the side bar, on Windows and in WSL alike: show, rename or kill a terminal, or open one, in whichever window it is.",
-  "version": "0.0.3",
+  "description": "Every VS Code window and its terminals in one list in the side bar, on Windows and in WSL alike: show, rename or kill a terminal, or open one, in whichever window it is. Panels under it show what your own programs print, such as unread messages.",
+  "version": "0.0.4",
   "publisher": "frolad",
   "private": true,
   "license": "MIT",
@@ -15,7 +15,8 @@
     "terminals",
     "windows",
     "wsl",
-    "claude"
+    "claude",
+    "codex"
   ],
   "repository": {
     "type": "git",
@@ -48,6 +49,11 @@
         {
           "id": "terminalsDeck.windows",
           "name": "Windows"
+        },
+        {
+          "id": "terminalsDeck.panels",
+          "name": "Panels",
+          "when": "terminalsDeck.hasPanels"
         }
       ]
     },
@@ -77,6 +83,15 @@
       {
         "command": "terminalsDeck.renameTerminal",
         "title": "Rename Terminal..."
+      },
+      {
+        "command": "terminalsDeck.refreshPanel",
+        "title": "Refresh",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "terminalsDeck.openPanelLink",
+        "title": "Open Panel Link"
       }
     ],
     "menus": {
@@ -104,6 +119,11 @@
           "command": "terminalsDeck.killTerminal",
           "when": "view == terminalsDeck.windows && viewItem == terminal",
           "group": "7_kill"
+        },
+        {
+          "command": "terminalsDeck.refreshPanel",
+          "when": "view == terminalsDeck.panels && viewItem == panel",
+          "group": "inline"
         }
       ],
       "view/title": [
@@ -146,6 +166,14 @@
         {
           "command": "terminalsDeck.renameTerminal",
           "when": "false"
+        },
+        {
+          "command": "terminalsDeck.refreshPanel",
+          "when": "false"
+        },
+        {
+          "command": "terminalsDeck.openPanelLink",
+          "when": "false"
         }
       ]
     },
@@ -157,6 +185,52 @@
           "default": "",
           "scope": "application",
           "markdownDescription": "Where each window posts its report every 5 seconds, for another app to list and reach the windows: its link, its folders, whether it is a workspace, and its terminals' shells. Empty: nowhere. Only your user settings can set it, not a folder's."
+        },
+        "terminalsDeck.panels": {
+          "type": "array",
+          "default": [],
+          "scope": "application",
+          "markdownDescription": "Panels under the list, each showing what a program of yours prints, such as unread messages, with their total on the side bar icon. The program prints a line of JSON for each change: `{\"count\": 3, \"items\": [{\"label\": \"…\", \"description\": \"…\", \"link\": \"…\"}]}`. One that keeps running updates its panel with each line; one that exits runs again after `every` seconds. Programs run only while the panels are shown. Only your user settings can set it, not a folder's, so a folder you open can't run a program.",
+          "items": {
+            "type": "object",
+            "required": [
+              "title"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "title": {
+                "type": "string",
+                "description": "The panel's name."
+              },
+              "icon": {
+                "type": "string",
+                "markdownDescription": "Its icon, by its name in VS Code's icons, such as `mail` or `comment-discussion`. Default: `bell`."
+              },
+              "link": {
+                "type": "string",
+                "markdownDescription": "What a click on the panel opens, such as `slack://open` or a web page."
+              },
+              "command": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "description": "The program, then its arguments. It runs without a shell, in your home folder."
+              },
+              "every": {
+                "type": "number",
+                "minimum": 5,
+                "default": 60,
+                "description": "Seconds between runs of a program that exits once it has printed. A program that keeps running is left to run."
+              },
+              "badge": {
+                "type": "boolean",
+                "default": true,
+                "description": "Whether the panel's count goes into the total on the Terminals Deck icon."
+              }
+            }
+          }
         }
       }
     }

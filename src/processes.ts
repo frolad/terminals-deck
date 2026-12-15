@@ -11,7 +11,7 @@ export function allTicks(procStat: string): number {
 
 // A process's parent, the CPU time it has used, in ticks, when it started, which tells it from a later process given
 // the same id, and the memory it holds, in bytes.
-export type ProcessUse = { parent: number; ticks: number; start: string; memory: number };
+export type ProcessUse = { parent: number; ticks: number; start: string; memory: number; codexShell?: number };
 
 // /proc/<pid>/stat counts resident memory in pages, which are 4 KiB in WSL.
 const PAGE_BYTES = 4096;
@@ -30,11 +30,15 @@ export async function readProcesses(proc = "/proc"): Promise<Map<number, Process
   stats.forEach((stat, i) => {
     if (!stat) return;
     const fields = statFields(stat);
+    // The terminal's shell leads the session (field 6), even with a launcher in between. Match the foreground
+    // process group (fields 5 and 8) so background jobs and the Codex app server don't mark a terminal.
+    const codex = stat.startsWith(`${pids[i]} (codex) `) && fields[2] === fields[5] && Number(fields[5]) > 0;
     processes.set(Number(pids[i]), {
       parent: Number(fields[1]),
       ticks: Number(fields[11]) + Number(fields[12]),
       start: fields[19]!,
       memory: Number(fields[21]) * PAGE_BYTES,
+      ...(codex && { codexShell: Number(fields[3]) }),
     });
   });
   return processes;

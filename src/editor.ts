@@ -1,27 +1,36 @@
 // The list in an editor tab, which can have a window of its own: the tab's "Move into New Window" moves it to one, and
 // this extension's "Open in New Window" opens it in one. VS Code moves editors between windows, never views. The tab is
-// a webview. Its page, src/webview.ts, draws the rows it is sent, and sends back what the user did to a row, which runs
-// the tree's own commands. VS Code reopens the tab after a reload or a restart, as it does other editors.
+// a webview. Its page, src/webview.ts, draws the rows it is sent, with the panels under them (src/panels.ts), and sends
+// back what the user did to a row, which runs the views' own commands. VS Code reopens the tab after a reload or a
+// restart, as it does other editors.
 import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
 import { display, type windowList } from "./list.ts";
+import { panelRows, type panelRunner, type PanelRow } from "./panels.ts";
 
 const VIEW_TYPE = "terminalsDeck.list";
 
 // A window's row, or its terminal's, as the page names it.
 export type RowRef = { windowId: string; pid?: number };
 export type ShownRow = RowRef & ReturnType<typeof display>;
-// What the page shows: the windows with their terminals, and the row that opens a new window.
-export type Shown = { windows: (ShownRow & { collapsed: boolean; terminals: ShownRow[] })[]; newWindow: ReturnType<typeof display> };
+// What the page shows: the windows with their terminals, the row that opens a new window, and the panels, each with the
+// rows under it.
+export type Shown = {
+  windows: (ShownRow & { collapsed: boolean; terminals: ShownRow[] })[];
+  newWindow: ReturnType<typeof display>;
+  panels: (PanelRow & { refreshable: boolean })[];
+};
 // What the page sends: that it's ready for the rows, and what the user did.
 export type FromPage =
   | { type: "ready" }
   | { type: "newWindow" }
   | { type: "open" | "newTerminal" | "killTerminal"; row: RowRef }
   | { type: "collapse"; row: RowRef; collapsed: boolean }
-  | { type: "drop"; row: RowRef; onto?: RowRef };
+  | { type: "drop"; row: RowRef; onto?: RowRef }
+  | { type: "openLink"; link: string }
+  | { type: "refreshPanel"; panel: number };
 
-export function listEditor(context: vscode.ExtensionContext, list: ReturnType<typeof windowList>) {
+export function listEditor(context: vscode.ExtensionContext, list: ReturnType<typeof windowList>, panels: ReturnType<typeof panelRunner>) {
   const dist = vscode.Uri.joinPath(context.extensionUri, "dist");
   const options = { enableScripts: true, localResourceRoots: [dist] };
   let panel: vscode.WebviewPanel | undefined;
@@ -34,11 +43,14 @@ export function listEditor(context: vscode.ExtensionContext, list: ReturnType<ty
       terminals: window.terminals.map((terminal) => ({ windowId: window.id, pid: terminal.pid, ...display({ kind: "terminal", window, terminal }) })),
     })),
     newWindow: display({ kind: "newWindow" }),
+    panels: panels.panels().map((panel) => ({ ...panelRows(panel), refreshable: panel.setting.command !== undefined })),
   });
 
   // What the user did to a row, once the list has the row: its window or terminal may have closed meanwhile.
   function received(message: Exclude<FromPage, { type: "ready" }>) {
     if (message.type === "newWindow") return vscode.commands.executeCommand("terminalsDeck.newWindow");
+    if (message.type === "openLink") return vscode.commands.executeCommand("terminalsDeck.openPanelLink", message.link);
+    if (message.type === "refreshPanel") return vscode.commands.executeCommand("terminalsDeck.refreshPanel", message.panel);
     const row = list.row(message.row.windowId, message.row.pid);
     if (!row) return;
     switch (message.type) {
@@ -64,6 +76,7 @@ export function listEditor(context: vscode.ExtensionContext, list: ReturnType<ty
     webview.html = page(webview, dist);
     const subscriptions = [
       list.onDidChange(() => webview.postMessage(rows())),
+      panels.onDidChange(() => webview.postMessage(rows())),
       webview.onDidReceiveMessage((message: FromPage) => {
         if (message.type !== "ready") return received(message);
         webview.postMessage(rows());
@@ -124,6 +137,8 @@ function page(webview: vscode.Webview, dist: vscode.Uri): string {
     /* As VS Code Elements' own icon element: a block, which the row centers. Inline, it sat 3px high. */
     vscode-tree-item > .codicon[slot] { display: block; }
     vscode-tree-item.drop-target::part(wrapper) { background-color: var(--vscode-list-dropBackground); }
+    /* The panels, under the list, with the line the side bar draws between its sections. */
+    vscode-tree.panels { margin-top: 8px; padding-top: 4px; border-top: 1px solid var(--vscode-sideBarSectionHeader-border, var(--vscode-panel-border)); }
   </style>
 </head>
 <body>

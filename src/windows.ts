@@ -4,12 +4,13 @@
 // the windows collapsed.
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
+import type { PanelCount } from "./panels.ts";
 
-// pid: the terminal's shell; claude: a Claude Code session runs in it.
-export type Terminal = { pid: number; name: string; folder?: string; claude?: boolean };
+// pid: the terminal's shell; claude and codex mark sessions running in it.
+export type Terminal = { pid: number; name: string; folder?: string; claude?: boolean; codex?: boolean };
 // link: reaches the window, as VS Code made it for this extension; cpu and memory: its use, which only a window in WSL
-// knows.
-export type WindowReport = { link: string; name: string; folders: string[]; terminals: Terminal[]; cpu?: number; memory?: number };
+// knows; panels: the counts of the panels it runs (src/panels.ts), for every window's side bar icon.
+export type WindowReport = { link: string; name: string; folders: string[]; terminals: Terminal[]; cpu?: number; memory?: number; panels?: PanelCount[] };
 // key: what the window's place in the list is kept by: its folders, which stay the same after VS Code restarts, or for
 // a window with none, its id.
 export type SharedWindow = WindowReport & { id: string; key: string };
@@ -131,7 +132,8 @@ function isReport(value: any): value is WindowReport {
     typeof value.name === "string" &&
     isStrings(value.folders) &&
     Array.isArray(value.terminals) &&
-    value.terminals.every((terminal: any) => Number.isInteger(terminal?.pid) && typeof terminal.name === "string")
+    value.terminals.every((terminal: any) => Number.isInteger(terminal?.pid) && typeof terminal.name === "string") &&
+    (value.panels === undefined || (Array.isArray(value.panels) && value.panels.every((panel: any) => typeof panel?.title === "string" && Number.isInteger(panel.count))))
   );
 }
 

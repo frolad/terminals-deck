@@ -88,6 +88,16 @@ test("a terminal the list doesn't have has no row", async () => {
   assert.deepEqual([list.row("two", 1), list.row("four")], [undefined, undefined]);
 });
 
+test("another window sees a robot for Codex, a sparkle for Claude and a terminal for a shell, regardless of title", async () => {
+  const { windows, list } = await threeWindows();
+  await windows[1].write({
+    ...lab,
+    terminals: [{ pid: 114222, name: "bash", codex: true }, lab.terminals[0]!, { pid: 334900, name: "codex" }],
+  });
+  await list.refresh();
+  assert.deepEqual([114222, 356249, 334900].map((pid) => display(list.row("two", pid)!).icon), ["robot", "sparkle", "terminal"]);
+});
+
 test("a window's row shows its CPU, one decimal under 10%, and its memory in GB, and a terminal's its folder's name", () => {
   const window = { ...lab, id: "two", key: "/home/me/code/lab" };
   const busy = { ...window, cpu: 12.6 };

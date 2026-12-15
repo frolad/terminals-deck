@@ -101,6 +101,21 @@ test("a file that isn't a window's is left out of the list", async () => {
   assert.deepEqual((await one.list()).windows.map(({ id }) => id), ["one"]);
 });
 
+test("a window's panel counts are listed with it", async () => {
+  const dir = await folder();
+  const one = sharedWindows(dir, "one");
+  await one.write({ ...work, panels: [{ title: "Slack", count: 3 }] });
+  assert.deepEqual((await one.list()).windows[0]?.panels, [{ title: "Slack", count: 3 }]);
+});
+
+test("a file whose panel counts aren't numbers isn't a window's", async () => {
+  const dir = await folder();
+  const one = sharedWindows(dir, "one");
+  await one.write(work);
+  await writeFile(join(dir, "windows", "two.json"), JSON.stringify({ ...lab, panels: [{ title: "Slack", count: "3" }] }));
+  assert.deepEqual((await one.list()).windows.map(({ id }) => id), ["one"]);
+});
+
 test("a window moved before another is listed before it, in every window", async () => {
   const { windows, names } = await threeWindows();
   await windows[2].moveWindow("c:\\Users\\me\\work", "/home/me/code/lab");

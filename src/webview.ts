@@ -1,5 +1,5 @@
-// The page of the list's editor tab (src/editor.ts): the list as VS Code Elements' tree, drawn again from each set of
-// rows the extension sends. A click, a key or a drag goes back to the extension as a message. A row's menu is VS Code's
+// The page of the list's editor tab (src/editor.ts): the list as VS Code Elements' tree, and the panels (src/panels.ts)
+// as another under it, drawn again from each set of rows the extension sends. A click, a key or a drag goes back to the extension as a message. A row's menu is VS Code's
 // own, package.json's webview/context menu, which gets the row from the data-vscode-context on the row's element.
 import "@vscode-elements/elements/dist/vscode-toolbar-button/index.js";
 import "@vscode-elements/elements/dist/vscode-tree/index.js";
@@ -8,7 +8,8 @@ import type { VscodeTreeItem } from "@vscode-elements/elements/dist/vscode-tree-
 import { html, nothing, render } from "lit";
 import { live } from "lit/directives/live.js";
 import { repeat } from "lit/directives/repeat.js";
-import type { FromPage, RowRef, Shown, ShownRow } from "./editor.ts";
+import type { FromPage, RowRef, Shown } from "./editor.ts";
+import type { PanelRow } from "./panels.ts";
 
 declare function acquireVsCodeApi(): { postMessage(message: FromPage): void };
 const vscode = acquireVsCodeApi();
@@ -33,11 +34,13 @@ function itemAt(event: Event): { item?: VscodeTreeItem; inside: HTMLElement[] } 
   return index === -1 ? { inside: [] } : { item: path[index] as VscodeTreeItem, inside: path.slice(0, index) };
 }
 
-// A row's action, as clicking its row in the tree runs.
+// A row's action, as clicking its row in the tree runs. A panel's row, or one under it, opens its link.
 function run(item: Element) {
   const row = refOf(item);
+  const link = item instanceof HTMLElement ? item.dataset.link : undefined;
   if (row) send("open", row);
   else if (contextOf(item)?.webviewSection === "newWindow") vscode.postMessage({ type: "newWindow" });
+  else if (link) vscode.postMessage({ type: "openLink", link });
 }
 
 // A click runs the row's action, except on a window's arrow, which opens or collapses the window, and on a row's
@@ -59,7 +62,7 @@ function pressed(event: KeyboardEvent) {
 }
 
 // A row's icon, label and description, in the tree item's slots.
-const content = (row: ShownRow | Shown["newWindow"], iconSlots: string[]) => html`
+const content = (row: { label: string; description?: string; icon?: string }, iconSlots: string[]) => html`
   ${iconSlots.map((slot) => html`<span slot=${slot} class="codicon codicon-${row.icon}"></span>`)}
   ${row.label}
   ${row.description ? html`<span slot="description">${row.description}</span>` : nothing}
@@ -105,10 +108,38 @@ function draw(shown: Shown) {
       <vscode-tree-item data-vscode-context=${JSON.stringify({ webviewSection: "newWindow" })}>
         ${content(shown.newWindow, ["icon-leaf"])}
       </vscode-tree-item>
-    </vscode-tree>`,
+    </vscode-tree>
+    ${shown.panels.length === 0 ? nothing : drawPanels(shown.panels)}`,
     document.body,
   );
 }
+
+// A row under a panel, with the rows under it when it's a group. A group starts open, like a panel.
+const drawPanelRow = (row: PanelRow): unknown =>
+  row.children
+    ? html`<vscode-tree-item branch ?open=${true} title=${row.tooltip ?? ""} data-link=${row.link ?? nothing}>
+        ${content(row, row.icon ? ["icon-branch", "icon-branch-opened", "icon-leaf"] : [])} ${row.children.map(drawPanelRow)}
+      </vscode-tree-item>`
+    : html`<vscode-tree-item title=${row.tooltip ?? ""} data-link=${row.link ?? nothing}>${content(row, row.icon ? ["icon-leaf"] : [])}</vscode-tree-item>`;
+
+// A panel starts open, and stays as the user leaves it: the page sets open only on the panel's first row.
+const drawPanels = (panels: Shown["panels"]) => html`<vscode-tree
+  class="panels"
+  expand-mode="doubleClick"
+  data-vscode-context=${JSON.stringify({ preventDefaultContextMenuItems: true })}
+  @click=${{ handleEvent: clicked, capture: true }}
+  @keydown=${{ handleEvent: pressed, capture: true }}
+>
+  ${panels.map(
+    (panel, index) => html`<vscode-tree-item ?branch=${(panel.children ?? []).length > 0} ?open=${true} title=${panel.tooltip ?? ""} data-link=${panel.link ?? nothing}>
+      ${content(panel, ["icon-branch", "icon-branch-opened", "icon-leaf"])}
+      ${panel.refreshable
+        ? html`<vscode-toolbar-button slot="actions" icon="refresh" label="Refresh" @click=${() => vscode.postMessage({ type: "refreshPanel", panel: index })}></vscode-toolbar-button>`
+        : nothing}
+      ${(panel.children ?? []).map(drawPanelRow)}
+    </vscode-tree-item>`,
+  )}
+</vscode-tree>`;
 
 // The tree opens and collapses a window itself, on a double click or an arrow key, and tells no one: a window whose
 // row no longer matches the list is opened or collapsed in every window's list.

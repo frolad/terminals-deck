@@ -5,7 +5,8 @@
 // window's id in the link it gave that window, routes the link to the window by it, and brings the window forward once
 // the link is handled. When the terminalsDeck.reportUrl setting holds a URL, each window also posts there, every 5
 // seconds, its link, its folders, whether it is a workspace, and its terminals' shells, for another app to list and
-// reach the windows.
+// reach the windows. Under the list, panels show what programs of the user's print, such as unread messages
+// (src/panels.ts).
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -17,6 +18,7 @@ import * as vscode from "vscode";
 import { findTranscript, readAgentShells, readSessionTitle } from "./claude.ts";
 import { listEditor, type RowRef } from "./editor.ts";
 import { display, windowList, type Item } from "./list.ts";
+import { panelBadge, panelRows, panelRunner, panelSettings, type PanelRow } from "./panels.ts";
 import { allTicks, readProcesses, treeUse, type ProcessUse } from "./processes.ts";
 import { actionLink, sharedWindows } from "./windows.ts";
 
@@ -132,17 +134,21 @@ async function sharedFolder(context: vscode.ExtensionContext): Promise<string> {
   return context.globalStorageUri.fsPath;
 }
 
-// The CPU, as a share of all cores, and the memory of this window's processes since the last sample: the extension
-// host's process tree and its terminals'. Only WSL has /proc to read them from; the first sample has nothing to
-// compare with.
+type Sample = { cpu?: number; memory?: number; codexShells?: Set<number> };
+
+// The window's CPU and memory and the shells running Codex, from the same /proc reading. Only CPU and memory
+// wait for the second sample.
 function usageSampler() {
   let last: { ticks: number; processes: Map<number, ProcessUse> } | undefined;
-  return async (shells: number[]): Promise<{ cpu?: number; memory?: number }> => {
+  return async (shells: number[]): Promise<Sample> => {
     if (process.platform !== "linux") return {};
     const [stat, processes] = await Promise.all([readFile("/proc/stat", "utf8"), readProcesses()]);
     const [before, now] = [last, { ticks: allTicks(stat), processes }];
     last = now;
-    return before ? treeUse([process.pid, ...shells], processes, before.processes, now.ticks - before.ticks) : {};
+    const codexShells = new Set<number>();
+    for (const { codexShell } of processes.values()) if (codexShell !== undefined) codexShells.add(codexShell);
+    const use = before ? treeUse([process.pid, ...shells], processes, before.processes, now.ticks - before.ticks) : {};
+    return { ...use, codexShells };
   };
 }
 
@@ -226,6 +232,54 @@ function windowTree(list: ReturnType<typeof windowList>) {
   return { provider, dragAndDrop, toggled, subscription: list.onDidChange(() => changed.fire()) };
 }
 
+// A panel's row, or a row under one, with its id when it has rows under it.
+type PanelNode = { row: PanelRow; id?: string; panel?: { index: number; refreshable: boolean } };
+
+// The nodes of the rows under a row. A row that holds rows, a group, gets an id from its label, so that VS Code keeps it
+// open or collapsed as rows come and go; a label that a row above it has too gets a number, since ids are unique.
+function panelNodes(rows: PanelRow[], parent: string): PanelNode[] {
+  const seen = new Map<string, number>();
+  return rows.map((row) => {
+    if (!row.children) return { row };
+    const times = seen.get(row.label) ?? 0;
+    seen.set(row.label, times + 1);
+    return { row, id: `${parent}/${row.label}${times > 0 ? `#${times}` : ""}` };
+  });
+}
+
+// The panels as a tree, under the list in the side bar.
+function panelTree(panels: ReturnType<typeof panelRunner>) {
+  const changed = new vscode.EventEmitter<void>();
+  const provider: vscode.TreeDataProvider<PanelNode> = {
+    onDidChangeTreeData: changed.event,
+    getChildren(node) {
+      if (node) return panelNodes(node.row.children ?? [], node.id!);
+      return panels.panels().map((panel, index) => {
+        const row = panelRows(panel);
+        // An id that stays as the rows under it change, so that VS Code keeps the panel open or collapsed. VS Code
+        // shows a panel that had no rows collapsed once it has some, so a panel that has rows gets an id of its own,
+        // and opens.
+        const open = (row.children ?? []).length > 0;
+        return { row, id: `${index}:${panel.setting.title}:${open}`, panel: { index, refreshable: panel.setting.command !== undefined } };
+      });
+    },
+    getTreeItem({ row, id, panel }) {
+      const tree = new vscode.TreeItem(row.label);
+      tree.description = row.description;
+      tree.tooltip = row.tooltip;
+      if (row.icon) tree.iconPath = new vscode.ThemeIcon(row.icon);
+      if (row.link) tree.command = { command: "terminalsDeck.openPanelLink", title: "Open", arguments: [row.link] };
+      if (id === undefined) return tree;
+      tree.id = id;
+      const open = (row.children ?? []).length > 0;
+      tree.collapsibleState = open ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.None;
+      if (panel?.refreshable) tree.contextValue = "panel"; // for its refresh: package.json's view/item/context menu
+      return tree;
+    },
+  };
+  return { provider, subscription: panels.onDidChange(() => changed.fire()) };
+}
+
 let shared: ReturnType<typeof sharedWindows> | undefined;
 // Set as the window closes, so that no report brings back its file once it's removed.
 let closing = false;
@@ -272,14 +326,42 @@ export async function activate(context: vscode.ExtensionContext) {
   const list = windowList(windows);
   const windowsTree = windowTree(list);
   const tree = vscode.window.createTreeView("terminalsDeck.windows", { treeDataProvider: windowsTree.provider, dragAndDropController: windowsTree.dragAndDrop });
-  const editor = listEditor(context, list);
+  const panels = panelRunner();
+  const panelsView = panelTree(panels);
+  const panelsTree = vscode.window.createTreeView("terminalsDeck.panels", { treeDataProvider: panelsView.provider });
+  const editor = listEditor(context, list, panels);
   // Whether a view shows the list, which is read again only then.
   const listShown = () => tree.visible || editor.visible();
+  // Whether a view shows the panels, whose programs run only then: the side bar's, or the editor tab, under the list.
+  const panelsShown = () => panelsTree.visible || editor.visible();
+  // The setting's panels. The side bar shows its Panels view only when there are some.
+  const configure = () => {
+    const settings = panelSettings(vscode.workspace.getConfiguration("terminalsDeck").get("panels"));
+    panels.configure(settings);
+    vscode.commands.executeCommand("setContext", "terminalsDeck.hasPanels", settings.length > 0);
+  };
+  configure();
+  // The panels' total on the side bar icon: this window's counts, or while its panels don't run, another window's.
+  const badge = () => {
+    panelsTree.badge = panelBadge(panels.counts() ?? list.windows().find((window) => window.id !== id && window.panels)?.panels);
+  };
   // The tree's menus give a command the row's item; the editor tab's, the row's data-vscode-context (src/webview.ts).
   const itemOf = (row: Item | RowRef) => ("kind" in row ? row : list.row(row.windowId, row.pid));
   context.subscriptions.push(
     tree,
     windowsTree.subscription,
+    panelsTree,
+    panelsView.subscription,
+    panels,
+    panels.onDidChange(badge),
+    list.onDidChange(badge),
+    panelsTree.onDidChangeVisibility(() => panels.setShown(panelsShown())),
+    vscode.workspace.onDidChangeConfiguration((event) => event.affectsConfiguration("terminalsDeck.panels") && configure()),
+    vscode.commands.registerCommand("terminalsDeck.openPanelLink", (link: string) => panels.opens(link) && vscode.env.openExternal(vscode.Uri.parse(link))),
+    // The tree's menu gives the panel's node; the editor tab's page, the panel's place in the list.
+    vscode.commands.registerCommand("terminalsDeck.refreshPanel", (target: PanelNode | number) =>
+      panels.refresh(typeof target === "number" ? target : (target.panel?.index ?? -1)),
+    ),
     tree.onDidCollapseElement(({ element }) => windowsTree.toggled(element, true)),
     tree.onDidExpandElement(({ element }) => windowsTree.toggled(element, false)),
     vscode.commands.registerCommand("terminalsDeck.act", act),
@@ -331,16 +413,18 @@ export async function activate(context: vscode.ExtensionContext) {
   highlight();
 
   const sample = usageSampler();
-  let use: { cpu?: number; memory?: number } = {};
+  let latest: Sample = {};
   // Writes this window's part of the list, and posts the window's report to the URL the setting holds. Every 5 seconds,
   // it samples the window's CPU and memory too; on a change in between, it gives the last sample.
   const reportNow = async (sampling: boolean) => {
     const terminals = await shellTerminals();
     const shells = terminals.map(({ pid }) => pid);
-    if (sampling) use = await sample(shells).catch(() => ({}));
+    if (sampling) latest = await sample(shells).catch(() => ({}));
+    const { codexShells, ...use } = latest;
     // Claude's sessions, by the shell they run in.
     const sessions = new Map(process.platform === "linux" ? [...readAgentShells(CLAUDE_SESSIONS_DIR)].map(([id, shell]) => [shell, id] as const) : []);
     const folders = vscode.workspace.workspaceFolders ?? [];
+    const counts = panels.counts();
     if (closing) return; // the window's file is being removed
     await windows
       .write({
@@ -352,12 +436,17 @@ export async function activate(context: vscode.ExtensionContext) {
           const session = sessions.get(pid);
           // Claude doesn't always give its terminal a title, and VS Code then names it after its shell.
           const name = (session !== undefined && terminal.name === processName(pid) && sessionTitle(session)) || terminal.name;
-          return { pid, name, ...(folder !== undefined && { folder }), ...(session !== undefined && { claude: true }) };
+          const agent = session !== undefined ? { claude: true } : codexShells?.has(pid) ? { codex: true } : {};
+          return { pid, name, ...(folder !== undefined && { folder }), ...agent };
         }),
         ...use,
+        ...(counts && { panels: counts }),
       })
       .catch(() => undefined); // the folder can't be written now: the next report tries again
-    if (listShown()) list.refresh();
+    // The list is read again while a view shows it, and, for the total on the side bar icon, while this window's own
+    // panels don't run. The total is updated in any case: this window's counts go 2 minutes after its panels stop.
+    if (listShown() || (panels.panels().length > 0 && !counts)) list.refresh();
+    badge();
     // Only the user's own settings can hold the URL, not a folder's: package.json gives the setting the application
     // scope, so a folder opened can't have the window's report sent elsewhere.
     const url = vscode.workspace.getConfiguration("terminalsDeck").get<string>("reportUrl");
@@ -379,7 +468,15 @@ export async function activate(context: vscode.ExtensionContext) {
   };
   const report = (sampling = false) => (reports = reports.then(() => reportNow(sampling)).catch(() => undefined));
   report(true);
-  const timers = [setInterval(() => report(true), 5_000), setInterval(() => listShown() && list.refresh(), 1_000)];
+  // Each second, whether a view shows the panels, as the editor tab's visibility comes with no event here, and the list,
+  // while a view shows it.
+  const timers = [
+    setInterval(() => report(true), 5_000),
+    setInterval(() => {
+      panels.setShown(panelsShown());
+      if (listShown()) list.refresh();
+    }, 1_000),
+  ];
   // Events come in bursts, as when a window restores its terminals, so a report waits a moment for the burst to end.
   let pending: ReturnType<typeof setTimeout> | undefined;
   const changed = () => {
@@ -393,6 +490,7 @@ export async function activate(context: vscode.ExtensionContext) {
     vscode.window.onDidCloseTerminal(changed),
     vscode.window.onDidChangeTerminalShellIntegration(changed),
     renamed.event(changed),
+    panels.onDidChange(changed), // for the counts in the window's report
   );
 }
 

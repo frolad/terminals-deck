@@ -41,6 +41,17 @@ test("a process that ended while /proc was read is left out", async () => {
   assert.deepEqual(await readProcesses(procWith({ 552332: EXTENSION_HOST_STAT, 552588: undefined })), EXTENSION_HOST);
 });
 
+test("only foreground Codex identifies its terminal's shell, even when a launcher is its parent", async () => {
+  const processes = await readProcesses(procWith({
+    707177: "707177 (codex) S 114222 707177 114222 34826 707177 0 0 0 0 0 1 2 0 0 20 0 1 0 100 4096 1",
+    123872: "123872 (codex) S 115105 123872 123872 0 -1 0 0 0 0 0 1 2 0 0 20 0 1 0 100 4096 1",
+    408: "408 (codex) S 407 408 407 34827 407 0 0 0 0 0 1 2 0 0 20 0 1 0 100 4096 1",
+    508: "508 (codex) S 507 507 506 34828 507 0 0 0 0 0 1 2 0 0 20 0 1 0 100 4096 1",
+    509: "509 (codex-code-mode) S 508 507 506 34828 507 0 0 0 0 0 1 2 0 0 20 0 1 0 100 4096 1",
+  }));
+  assert.deepEqual([707177, 123872, 408, 508, 509].map((pid) => processes.get(pid)?.codexShell), [114222, undefined, undefined, 506, undefined]);
+});
+
 // A VS Code window's processes on this machine, with their parents: the server all windows share (553), its terminals'
 // process (684), the window's extension host and the tsc it started, and a terminal's shell with Claude in it.
 const use = (parent: number, ticks: number, memory: number, start = "1"): ProcessUse => ({ parent, ticks, start, memory });

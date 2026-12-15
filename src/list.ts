@@ -84,7 +84,8 @@ export function display(item: Item): { label: string; description?: string; tool
     case "terminal": {
       const { terminal } = item;
       const description = terminal.folder && win32.basename(terminal.folder); // either separator
-      return { label: terminal.name, description, tooltip: terminal.folder, icon: terminal.claude ? "sparkle" : "terminal" };
+      const icon = terminal.claude ? "sparkle" : terminal.codex ? "robot" : "terminal";
+      return { label: terminal.name, description, tooltip: terminal.folder, icon };
     }
     case "newWindow":
       return { label: "New Window", icon: "add" };
